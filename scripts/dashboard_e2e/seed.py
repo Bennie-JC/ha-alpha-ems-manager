@@ -39,9 +39,21 @@ REGISTRY_FILE = (
     ROOT / "custom_components" / DOMAIN / "ems" / "tariffs" / "data" / "registry.json"
 )
 
+#: Supplier components that never block trading (fixed monthly amounts and the
+#: conditional bonus). A copy of ``terms.NON_BLOCKING_KINDS``: importing the
+#: integration would need Home Assistant; a harness test keeps the two equal.
+NON_BLOCKING_KINDS = frozenset(
+    {"fixed_monthly", "feed_in_fee_fixed_month", "feed_in_bonus"}
+)
+#: Days from today the blocked supplier's profile must stay valid: the seeded
+#: prices and the planning horizon run into tomorrow.
+BLOCKED_PROFILE_DAYS = 3
+
+
 #: Tariff options that make the tariffs confirmed: the user's own energy tax, a
 #: rules date in the past (so import and export differ) and the supplier above.
-#: The ``blocked`` scenario leaves every tariff option unset. Invented values.
+#: The ``blocked`` scenario sets only an unconfirmed supplier
+#: (``blocked_tariff_options``). Invented values.
 CONFIRMED_TARIFF_OPTIONS = {
     "tariff_rules_from": "2020-01-01",
     "energy_tax_eur_kwh": 0.1,
@@ -49,6 +61,45 @@ CONFIRMED_TARIFF_OPTIONS = {
     "supplier_id": CONFIRMED_SUPPLIER_ID,
     "contract_id": CONFIRMED_CONTRACT_ID,
 }
+
+
+def blocked_tariff_options(
+    today: date, registry_file: Path = REGISTRY_FILE
+) -> dict[str, str]:
+    """A supplier whose catalogue profiles leave a trading component unconfirmed.
+
+    The ``blocked`` scenario needs tariffs that stay unconfirmed on whatever day
+    the harness runs, with a resolved profile so the price sensors still show a
+    price. Leaving the supplier unset let the FQP migration pick Frank Energie,
+    whose profile the catalogue confirms from 1 January 2027: from then on the
+    plan was no longer blocked. This picks, from the bundled catalogue, the first
+    supplier and contract (sorted) whose profile on ``today`` and on each of the
+    next ``BLOCKED_PROFILE_DAYS`` days has an unconfirmed decision-relevant
+    component. No user terms are seeded, so nothing confirms it.
+    """
+    registry = json.loads(registry_file.read_text(encoding="utf-8"))
+    days = [
+        (today + timedelta(days=n)).isoformat() for n in range(BLOCKED_PROFILE_DAYS + 1)
+    ]
+
+    def unconfirmed_on(pair: tuple[str, str], day: str) -> bool:
+        return any(
+            (p["supplier_id"], p["contract_id"]) == pair
+            and p["valid_from"] <= day < (p["valid_to"] or "9999")
+            and any(
+                not c["confirmed"] and c["kind"] not in NON_BLOCKING_KINDS
+                for c in p["components"]
+            )
+            for p in registry["profiles"]
+        )
+
+    pairs = sorted({(p["supplier_id"], p["contract_id"]) for p in registry["profiles"]})
+    for pair in pairs:
+        if all(unconfirmed_on(pair, day) for day in days):
+            return {"supplier_id": pair[0], "contract_id": pair[1]}
+    raise ValueError(
+        f"no catalogue profile with an unconfirmed trading component on {days[0]}"
+    )
 
 
 def confirmed_user_terms(registry_file: Path = REGISTRY_FILE) -> dict[str, Any]:
@@ -424,22 +475,29 @@ def entry_options(
     scenario: str,
     emergency_reserve: str = "off",
     reserve_guard: str | None = None,
+    today: date | None = None,
 ) -> dict[str, Any]:
-    """Synthetic entry options: ``blocked`` (tariffs unset) or ``confirmed``.
+    """Synthetic entry options: ``blocked`` (unconfirmed tariffs) or ``confirmed``.
 
     ``emergency_reserve`` is one of ``EMERGENCY_RESERVE_STATES``;
     ``reserve_guard`` is one of ``RESERVE_GUARDS`` or ``None`` (the default).
+    ``today`` (local market date, default now) picks the ``blocked`` supplier.
     """
     return {
-        **_scenario_options(scenario),
+        **_scenario_options(scenario, today),
         **reserve_options(emergency_reserve),
         **guard_options(reserve_guard),
     }
 
 
-def _scenario_options(scenario: str) -> dict[str, Any]:
+def _scenario_options(scenario: str, today: date | None = None) -> dict[str, Any]:
     if scenario == "blocked":
-        return {**fixture.BETA58_OPTIONS_FIXTURE, **PLAN_OPTIONS}
+        day = datetime.now(MARKET_TZ).date() if today is None else today
+        return {
+            **fixture.BETA58_OPTIONS_FIXTURE,
+            **PLAN_OPTIONS,
+            **blocked_tariff_options(day),
+        }
     if scenario == "confirmed":
         return {
             **fixture.BETA58_OPTIONS_FIXTURE,
@@ -497,7 +555,11 @@ def config_entries_store(
     the curve follows the wall clock.
     """
     merged = {
-        **entry_options(scenario, emergency_reserve),
+        **entry_options(
+            scenario,
+            emergency_reserve,
+            today=None if now is None else now.astimezone(MARKET_TZ).date(),
+        ),
         "frank_entry_id": frank_id,
     }
     entries = [

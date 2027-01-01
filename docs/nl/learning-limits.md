@@ -24,3 +24,19 @@ ingangspunt leest:
 
 De teller `days_without_regret` verandert niet door een overgeslagen dag, en `attribution`
 wordt door geen enkel ingangspunt gelezen.
+
+## Omgevingstemperatuur van de boiler en COP per watertemperatuurband
+
+Het boilermodel neemt de omgevingstemperatuur rond het vat uit één helper
+(`boiler_ambient_c` in `ems_runner.py`). Een eindige `coordinator.boiler_ambient_c` tussen
+-30 en 45 °C wint; alles anders valt terug op de vaste 15 °C (`BOILER_AMBIENT_C`). Nog geen
+optie of sensor zet die waarde, dus nu geldt de vaste waarde. Een warmere omgeving verlaagt
+het geplande stilstandsverlies.
+
+Bevat `boiler_heatup_bands` voor de band van de planningsreferentietemperatuur (het midden
+van de boilerband) een waarde met betrouwbaarheid van minstens 0,5, dan gebruikt de LP per
+stap een effectieve COP: warmtecapaciteit per K gedeeld door de geleerde elektrische kWh per
+K, begrensd tussen 1,0 en 4,5. Een warmere band leert meer kWh per K en krijgt dus een
+lagere COP. Zonder zulke data geldt de COP van de omgevingstemperatuur en blijft het plan
+gelijk. De grenzen zijn bewust behoudend: het COP-onderzoek achter de standaardwaarden was
+gesimuleerd, niet gemeten. Mode: shadow.

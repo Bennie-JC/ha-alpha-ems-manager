@@ -31,12 +31,16 @@ MAX_STATE_CHARS = 255
 #: Explanation of the diagnostics figure ``trading_gain_vs_self_consumption_eur``.
 TRADING_GAIN_TEXT_EN = (
     "EUR gain of the plan over plain self-consumption (no grid charging, no "
-    "export arbitrage), net of battery wear and conversion losses (estimate)."
+    "export arbitrage), net of battery wear and conversion losses (estimate). "
+    "The figure includes the value of the end-of-horizon SoC; it is not the sum "
+    "of the plan's charge and discharge rows."
 )
 TRADING_GAIN_TEXT_NL = (
     "Winst in EUR van de planning ten opzichte van gewoon zelfverbruik (geen "
     "laden van het net, geen export-arbitrage), na aftrek van batterijslijtage "
-    "en omzettingsverliezen (schatting)."
+    "en omzettingsverliezen (schatting). "
+    "De waarde van de eind-SoC aan het einde van de horizon zit in het bedrag; "
+    "het is niet de som van de laad- en ontlaadrijen van het plan."
 )
 
 #: Explanation of ``plan_terminal_share`` (placeholders: share, breakeven). The
@@ -460,6 +464,7 @@ _REFUSED_PHRASE_EN = {
         "the planned top-up is too small to buy while the reserve is already met"
     ),
     "below_minimum_delivery": "the planned charge is too small to deliver",
+    "below_reserve": "the battery is below its reserve",
     "purchase_without_reason": "buying has no financial reason",
 }
 _REFUSED_PHRASE_NL = {
@@ -467,6 +472,7 @@ _REFUSED_PHRASE_NL = {
         "de geplande bijlading is te klein om in te kopen nu de reserve al op peil is"
     ),
     "below_minimum_delivery": "de geplande lading is te klein om te leveren",
+    "below_reserve": "de batterij zit onder de reserve",
     "purchase_without_reason": "inkopen heeft geen financiële reden",
 }
 

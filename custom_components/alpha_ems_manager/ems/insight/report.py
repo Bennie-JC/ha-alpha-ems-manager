@@ -212,6 +212,7 @@ def _comparison(
     stored_regret: Any = None,
     *,
     assumptions: Any = None,
+    reserve_kwh: float | None = None,
 ) -> dict[str, Any]:
     """The settlement of the last closed day, in EUR, from the stored records.
 
@@ -220,7 +221,10 @@ def _comparison(
     ladder when it has it. Each figure keeps the label of its stored record.
     ``saving_vs_baseline_eur`` is baseline minus realised. The end SoC of the
     realised and the baseline run is reported so the cost difference is not
-    read without the SoC difference.
+    read without the SoC difference. The baseline has no reserve floor (it
+    discharges to the physical floor): ``baseline_reserve_respected`` and
+    ``baseline_end_soc_below_reserve_kwh`` compare its end SoC with the
+    *current* reserve ``reserve_kwh`` (diagnostic only, no euro amount).
     """
     out: dict[str, Any] = {
         "day": None,
@@ -230,6 +234,8 @@ def _comparison(
         "basis": None,
         "realised_end_soc_kwh": None,
         "baseline_end_soc_kwh": None,
+        "baseline_reserve_respected": None,
+        "baseline_end_soc_below_reserve_kwh": None,
         "labels": {},
         "assumptions": None,
         "sections": {},
@@ -272,6 +278,14 @@ def _comparison(
             if labels["realised_cost_eur"] == labels["baseline_cost_eur"] == "derived"
             else "model"
         )
+    baseline_soc = out["baseline_end_soc_kwh"]
+    if baseline_soc is not None and reserve_kwh is not None:
+        below = max(reserve_kwh - baseline_soc, 0.0)
+        out["baseline_end_soc_below_reserve_kwh"] = round(below, 6)
+        out["baseline_reserve_respected"] = below == 0.0
+        labels["baseline_reserve_respected"] = "model"
+        labels["baseline_end_soc_below_reserve_kwh"] = "model"
+        out["flags"].append("baseline_reserve_is_current_reserve")
     out["labels"] = labels
     out["reason"] = reasons[0] if reasons else None
     block = _assumption_set(
@@ -439,6 +453,7 @@ def insight_report(
     stored_record: Any = None,
     stored_regret: Any = None,
     assumptions: Any = None,
+    reserve_kwh: float | None = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -484,7 +499,11 @@ def insight_report(
             else cash_today + stored_today
         ),
         "comparison": _comparison(
-            stored_day, stored_record, stored_regret, assumptions=assumptions
+            stored_day,
+            stored_record,
+            stored_regret,
+            assumptions=assumptions,
+            reserve_kwh=reserve_kwh,
         ),
         "forecast_quality": {
             "coverage": _num(getattr(quality, "coverage", None)),

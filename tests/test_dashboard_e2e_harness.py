@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -113,12 +113,14 @@ def test_managed_dashboard_path_matches_the_integration() -> None:
     assert boot.build_parser().parse_args([]).expect_dashboard is None
 
 
-def test_blocked_seed_leaves_tariffs_unset_and_confirmed_sets_them() -> None:
+def test_blocked_seed_sets_only_a_supplier_and_confirmed_sets_the_tariffs() -> None:
     blocked = seed.entry_options("blocked")
     confirmed = seed.entry_options("confirmed")
     for key in seed.CONFIRMED_TARIFF_OPTIONS:
-        assert key not in blocked
+        if key not in ("supplier_id", "contract_id"):
+            assert key not in blocked
         assert confirmed[key] == seed.CONFIRMED_TARIFF_OPTIONS[key]
+    assert "user_terms" not in blocked
     with pytest.raises(ValueError, match="unknown scenario"):
         seed.entry_options("nope")
 
@@ -601,10 +603,73 @@ def test_solcast_stub_reads_the_shift_from_its_entry() -> None:
     assert row["pv_estimate"] == stub.synthetic_pv_kw(14.75) > 0
 
 
-def test_confirmed_seed_chooses_a_supplier_and_blocked_leaves_it_to_migration() -> None:
+def test_confirmed_seed_chooses_a_supplier_and_blocked_an_unconfirmed_one() -> None:
     # A supplier profile is needed from the netting end on (see the seed test below).
     assert seed.entry_options("confirmed")["supplier_id"] == "frank-energie"
-    assert "supplier_id" not in seed.entry_options("blocked")
+    blocked = seed.entry_options("blocked", today=date(2027, 1, 1))
+    assert (blocked["supplier_id"], blocked["contract_id"]) == (
+        "anwb-energie",
+        "dynamic",
+    )
+
+
+def test_blocked_seed_non_blocking_kinds_match_the_integration() -> None:
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        NON_BLOCKING_KINDS,
+    )
+
+    assert seed.NON_BLOCKING_KINDS == NON_BLOCKING_KINDS
+
+
+@pytest.mark.parametrize(
+    "today",
+    [date(2026, 6, 1), date(2026, 12, 30), date(2027, 1, 1), date(2028, 3, 5)],
+)
+def test_blocked_supplier_stays_unconfirmed_on_any_day(today: date) -> None:
+    """Every day of the seeded window resolves to an unconfirmed trading kind.
+
+    Checked through the integration's own resolver, so the seed's JSON reading
+    cannot drift from what the runner sees. No user terms: nothing confirms it.
+    """
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        unconfirmed_kinds,
+    )
+
+    options = seed.entry_options("blocked", today=today)
+    registry = load_bundled()
+    for offset in range(seed.BLOCKED_PROFILE_DAYS + 1):
+        day = today + timedelta(days=offset)
+        profile = profile_at(
+            registry, options["supplier_id"], options["contract_id"], day
+        )
+        assert profile is not None, day
+        assert unconfirmed_kinds(profile, decision_relevant=True), day
+
+
+def test_blocked_supplier_without_an_unconfirmed_profile_is_refused(
+    tmp_path: Path,
+) -> None:
+    registry = json.loads(seed.REGISTRY_FILE.read_text(encoding="utf-8"))
+    for profile in registry["profiles"]:
+        for component in profile["components"]:
+            component["confirmed"] = True
+    path = tmp_path / "registry.json"
+    path.write_text(json.dumps(registry))
+    with pytest.raises(ValueError, match="no catalogue profile"):
+        seed.blocked_tariff_options(date(2027, 1, 1), path)
+
+
+def test_config_entries_store_picks_the_blocked_supplier_for_its_day() -> None:
+    now = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    store = seed.config_entries_store("E", "F", "blocked", now=now)
+    options = store["data"]["entries"][0]["options"]
+    expected = seed.blocked_tariff_options(date(2027, 1, 1))
+    assert options["supplier_id"] == expected["supplier_id"]
+    assert options["contract_id"] == expected["contract_id"]
 
 
 def _good_states(scenario: str) -> list[dict]:
@@ -1389,4 +1454,5 @@ def test_confirmed_seed_names_a_supplier_and_confirms_its_2026_profile() -> None
         c["kind"] for c in profile["components"] if not c["confirmed"]
     }
     assert "user_terms" not in seed.entry_options("blocked")
-    assert "supplier_id" not in seed.entry_options("blocked")
+    # ``blocked`` names its own unconfirmed supplier (see the blocked seed tests).
+    assert seed.entry_options("blocked")["supplier_id"]

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import statistics
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,6 +17,7 @@ from ..const import BOILER_TEMP_RANGE_C, CONF_BOILER_TEMPERATURE_ENTITY
 from ..ems.assets.boiler_legionella import (
     LEGIONELLA_MAX_WINDOWS,
     LEGIONELLA_MIN_C,
+    LEGIONELLA_MIN_PEAK_C,
     LegionellaTracker,
 )
 from ..ems_runner import (
@@ -35,6 +37,42 @@ BACKFILL_DAYS = 28
 BACKFILL_MIN_HOURS = 1
 BACKFILL_MIN_MEAN_C = 58.0
 BACKFILL_MIN_PEAK_C = 61.0
+# Learned thresholds: need this many recognised runs; the peak threshold is the
+# median of the recent peaks minus the margin, never above the constants and
+# never below the floor (a tall comfort heat-up stays below the floor).
+LEARN_MIN_RUNS = 3
+LEARN_RECENT_RUNS = 5
+LEARN_PEAK_MARGIN_C = 2.0
+LEARN_PEAK_FLOOR_C = 58.0
+OPEN_BELOW_PEAK_C = LEGIONELLA_MIN_PEAK_C - LEGIONELLA_MIN_C  # 1 C
+MEAN_BELOW_PEAK_C = BACKFILL_MIN_PEAK_C - BACKFILL_MIN_MEAN_C  # 3 C
+
+
+def derive_thresholds(windows: Any) -> tuple[float, float] | None:
+    """(min_c, min_peak_c) learned from run history; None keeps the constants."""
+    peaks: list[float] = []
+    for window in windows or ():
+        try:
+            peak = float(window["peak_c"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if peak == peak and peak not in (float("inf"), float("-inf")):
+            peaks.append(peak)
+    peaks = peaks[-LEARN_RECENT_RUNS:]
+    if len(peaks) < LEARN_MIN_RUNS:
+        return None
+    min_peak = statistics.median(peaks) - LEARN_PEAK_MARGIN_C
+    min_peak = min(max(min_peak, LEARN_PEAK_FLOOR_C), LEGIONELLA_MIN_PEAK_C)
+    return min_peak - OPEN_BELOW_PEAK_C, min_peak
+
+
+def apply_learned_thresholds(tracker: LegionellaTracker) -> None:
+    """Set the tracker's thresholds from its history (never mid-run)."""
+    if tracker.run_open:
+        return
+    derived = derive_thresholds(tracker.windows)
+    if derived is not None:  # too little history keeps what is set (or defaults)
+        tracker.min_c, tracker.min_peak_c = derived
 
 
 def restore_legionella(coord: Any) -> LegionellaTracker:
@@ -45,6 +83,7 @@ def restore_legionella(coord: Any) -> LegionellaTracker:
         tracker = LegionellaTracker.from_dict(store.get(LEGIONELLA_KEY))
     elif not isinstance(tracker, LegionellaTracker):
         tracker = LegionellaTracker()
+    apply_learned_thresholds(tracker)
     coord.legionella_tracker = tracker
     return tracker
 
@@ -95,9 +134,10 @@ def feed_legionella(coord: Any, now: datetime) -> None:
         entities = getattr(coord, "_role_entities", {}).get("boiler")
         power = read_role_w(coord.hass, entities) if entities else None
         planned: bool | None = None
-        if not tracker.run_open and temp > LEGIONELLA_MIN_C:
+        if not tracker.run_open and temp > tracker.run_min_c:
             planned = plan_holds_legionella(coord, now)  # only at a run's start
         if tracker.observe(now, temp, power, planned):
+            apply_learned_thresholds(tracker)
             persist_legionella(coord)
     except Exception as err:
         _LOGGER.debug("EMS legionella feed skipped (%s)", type(err).__name__)
@@ -112,12 +152,17 @@ def _row_start(row: Any) -> datetime | None:
     return None
 
 
-def windows_from_hourly_rows(rows: Any) -> list[dict[str, object]]:
+def windows_from_hourly_rows(
+    rows: Any, min_peak_c: float | None = None
+) -> list[dict[str, object]]:
     """Run windows in hourly statistic rows.
 
-    A row qualifies with max >= 61 C and mean > 58 C; one qualifying hour is
+    A row qualifies with max >= 61 C and mean > 58 C (or, with a learned
+    ``min_peak_c``, max >= it and mean > it minus 3 C); one qualifying hour is
     enough, consecutive rows merge into one window.
     """
+    peak_min = BACKFILL_MIN_PEAK_C if min_peak_c is None else min_peak_c
+    mean_min = peak_min - MEAN_BELOW_PEAK_C
     hours: list[tuple[datetime, float]] = []
     for row in sorted(
         (r for r in rows or () if _row_start(r) is not None), key=_row_start
@@ -126,9 +171,7 @@ def windows_from_hourly_rows(rows: Any) -> list[dict[str, object]]:
         if (
             mean is None
             or peak is None
-            or not (
-                float(mean) > BACKFILL_MIN_MEAN_C and float(peak) >= BACKFILL_MIN_PEAK_C
-            )
+            or not (float(mean) > mean_min and float(peak) >= peak_min)
         ):
             hours.append((_row_start(row), float("nan")))  # type: ignore[arg-type]
             continue
@@ -138,7 +181,7 @@ def windows_from_hourly_rows(rows: Any) -> list[dict[str, object]]:
 
     def close() -> None:
         peaks = [p for _, p in run]
-        if len(run) >= BACKFILL_MIN_HOURS and max(peaks) >= BACKFILL_MIN_PEAK_C:
+        if len(run) >= BACKFILL_MIN_HOURS and max(peaks) >= peak_min:
             windows.append(
                 {
                     "start": run[0][0].isoformat(),
@@ -183,7 +226,7 @@ async def async_backfill_legionella(coord: Any, now: datetime | None = None) -> 
         )
         if tracker.last_cycle is not None or tracker.windows:
             return  # a live run closed while the read was pending
-        found = windows_from_hourly_rows((rows or {}).get(entity))
+        found = windows_from_hourly_rows((rows or {}).get(entity), tracker.min_peak_c)
         if not found:
             return
         tracker.windows = found[-LEGIONELLA_MAX_WINDOWS:]

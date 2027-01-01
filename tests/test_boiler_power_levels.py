@@ -222,8 +222,7 @@ def test_no_normal_step_exceeds_learned_level(learned, price, due) -> None:
     by = inp.power_max_kw_by_step
     assert by is not None and len(by) == 192
     due_steps = set(r._legionella_due_steps(tracker.last_cycle, T0, 192))
-    if inp.legionella_by_step is not None:
-        due_steps |= set(range(inp.legionella_by_step))
+    assert inp.legionella_by_step is None
     for i, v in enumerate(by):
         assert v == (4.0 if i in due_steps else limit)
     problem = _loads(
@@ -258,17 +257,10 @@ def test_legionella_unchanged_with_and_without_level() -> None:
     assert a.is_reachable() == c.is_reachable()
 
 
-def test_reachability_uses_configured_maximum(monkeypatch) -> None:
-    seen = []
-    real = bl.earliest_reachable_step
-
-    def spy(**kw):
-        seen.append(kw["power_max_kw"])
-        return real(**kw)
-
-    monkeypatch.setattr(r, "earliest_reachable_step", spy)
-    r.boiler_from_options(_coord({"heat_pump_kw": 0.55}), OPTS, now=T0)
-    assert seen == [4.0]
+def test_no_reachability_check_is_left_in_the_runner() -> None:
+    assert not hasattr(r, "earliest_reachable_step")
+    inp = r.boiler_from_options(_coord({"heat_pump_kw": 0.55}), OPTS, now=T0)
+    assert inp is not None and inp.power_max_kw == 4.0
 
 
 def test_model_is_reachable_uses_scalar_not_per_step_bound() -> None:
@@ -320,23 +312,13 @@ def test_peak_at_heat_pump_level_is_ignored() -> None:
     assert inp is not None and inp.power_max_kw == 4.0
 
 
-def test_unreachable_with_measured_peak_falls_back_to_setting() -> None:
+def test_cold_tank_with_measured_peak_keeps_the_measured_peak() -> None:
+    # Nothing is unreachable any more: the measured peak is never dropped.
     coord = _coord(_lv(0.8, hp=0.5))
     coord.hass.states.get("sensor.tank").state = "10.0"
-    seen = []
-    real = bl.earliest_reachable_step
-
-    def spy(**kw):
-        seen.append(kw["power_max_kw"])
-        return None if kw["power_max_kw"] < 1 else real(**kw)
-
-    r.earliest_reachable_step = spy
-    try:
-        state, inp = r._boiler_build(coord, OPTS, 192, T0)
-    finally:
-        r.earliest_reachable_step = real
-    assert seen == [0.8, 4.0]
-    assert state == r.BOILER_STATE_ACTIVE and inp.power_max_kw == 4.0
+    state, inp = r._boiler_build(coord, OPTS, 192, T0)
+    assert state == r.BOILER_STATE_ACTIVE and inp.power_max_kw == 0.8
+    assert coord._boiler_peak_cap_dropped is False
 
 
 def test_measured_peak_never_writes_options() -> None:
@@ -415,25 +397,16 @@ def test_stored_peak_is_not_lowered() -> None:
     assert got["heat_pump_kw"] == 0.55  # levels kept without finished days
 
 
-def test_peak_cap_drop_is_noted_for_the_plan_report() -> None:
+def test_peak_cap_drop_marker_is_still_reported_when_set() -> None:
     from custom_components.alpha_ems_manager import diagnostics as d
 
     coord = _coord(_lv(2.4), tracker=_due_tracker())
-    real = r.earliest_reachable_step
-
-    def spy(**kw):
-        return None if kw["power_max_kw"] < 3 else real(**kw)
-
-    r.earliest_reachable_step = spy
-    try:
-        r._boiler_build(coord, OPTS, 192, T0)
-    finally:
-        r.earliest_reachable_step = real
-    assert coord._boiler_peak_cap_dropped is True
+    r._boiler_build(coord, OPTS, 192, T0)
+    assert coord._boiler_peak_cap_dropped is False  # the runner never drops it now
+    coord._boiler_peak_cap_dropped = True  # the consumer stays wired
     assert d._boiler_plan_report(coord)["element_peak_cap_dropped_reason"] == (
         "legionella_unreachable"
     )
-    r._boiler_build(_coord(_lv(2.4), tracker=_due_tracker()), OPTS, 192, T0)
 
 
 # --- effective power and source in the report (issue 4257) -------------------

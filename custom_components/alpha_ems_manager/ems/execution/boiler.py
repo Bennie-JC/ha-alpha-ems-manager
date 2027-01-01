@@ -55,6 +55,7 @@ def boiler_intent(
     min_boost_kwh: float = DEFAULT_MIN_BOOST_KWH,
     hysteresis_kwh: float = DEFAULT_HYSTERESIS_KWH,
     min_dwell_minutes: float = DEFAULT_MIN_DWELL_MINUTES,
+    comfort_c: float | None = None,
 ) -> BoilerIntent:
     """Return the intent for the current quarter.
 
@@ -62,6 +63,12 @@ def boiler_intent(
     boosting, the boost stays until it drops below ``min_boost_kwh -
     hysteresis_kwh``. A change of target is held back while the previous intent
     is younger than ``min_dwell_minutes``; the first call has no dwell.
+
+    ``comfort_c`` (default ``None``: the two-level behaviour above, unchanged)
+    adds a middle level with ``low_c <= comfort_c <= high_c``: boost gives
+    ``high_c``, no boost gives ``comfort_c``, and ``low_c`` only when the plan
+    lets the tank coast (no planned energy in the step). Hysteresis applies to
+    the boost decision; dwell applies to every change of level.
     """
     kw = _number("planned_kw", planned_kw)
     low = _number("low_c", low_c)
@@ -85,16 +92,33 @@ def boiler_intent(
             f"{BOILER_SETPOINT_MIN_C}..{BOILER_SETPOINT_MAX_C} C"
         )
 
+    comfort = None if comfort_c is None else _number("comfort_c", comfort_c)
+    if comfort is not None and not (
+        low <= comfort <= high
+        and BOILER_SETPOINT_MIN_C <= comfort <= BOILER_SETPOINT_MAX_C
+    ):
+        raise ValueError("comfort_c must lie between low_c and high_c")
+
     energy = kw * step / 60.0
     if previous is not None and previous.boost:
         boost = energy >= min_boost - hyst
     else:
         boost = energy >= min_boost
-    target = BoilerIntent(boost, high if boost else low, now)
+    if comfort is None:
+        level = high if boost else low
+    elif boost:
+        level = high
+    else:
+        level = low if energy <= 0.0 else comfort
+    target = BoilerIntent(boost, level, now)
 
     if previous is None:
         return target
-    if boost == previous.boost:
+    if comfort is None:
+        unchanged = boost == previous.boost
+    else:
+        unchanged = level == previous.setpoint_c
+    if unchanged:
         return previous
     if now - previous.since < timedelta(minutes=dwell):
         return previous

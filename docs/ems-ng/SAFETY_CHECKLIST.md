@@ -39,11 +39,15 @@ __init__.py::_migrate_2_13_to_2_14::async_update_entry config one-off options an
 __init__.py::_migrate_2_14_to_2_15::async_update_entry config one-off options migration at setup; maps the legacy airco_devices list to a rooms option, idempotent, bumps the minor version
 __init__.py::_migrate_2_15_to_2_16::async_update_entry config one-off options migration at setup; drops the retired ev_charge_limit key, touches options only, idempotent, bumps the minor version
 __init__.py::_migrate_2_16_to_2_17::async_update_entry config one-off options migration at setup; adds inverter_ac_max_kw and inverter_model with setdefault only, deletes nothing, touches options only, idempotent, bumps the minor version
+__init__.py::_migrate_2_17_to_2_18::async_update_entry config one-off options migration at setup; adds boiler_comfort_c with setdefault only (derived midpoint, shadow: nothing reads it), deletes nothing, touches options only, idempotent, bumps the minor version
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.schedule_save::async_delay_save storage saves the old-against-new hold-gate day records in our own store; diagnostics only, no actuator effect
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.async_flush::async_save storage writes the hold-gate day records on unload and stop; diagnostics only, no actuator effect
 ems_hold_gate_comparison_store.py::HoldGateComparisonStore.async_remove::async_remove storage deletes our own hold-gate day records on entry removal; no actuator effect
+ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.schedule_save::async_delay_save storage saves the bounded boiler plan-error day records in our own store; shadow, no reader, no actuator effect
+ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.async_flush::async_save storage writes the boiler plan-error day records on unload and stop; shadow, no actuator effect
+ems_runtime/boiler_plan_error.py::BoilerPlanErrorStore.async_remove::async_remove storage deletes our own boiler plan-error day records on entry removal; no actuator effect
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
 ems_runtime/dashboard_sync.py::_save_config_and_hash::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
 ems_runtime/dashboard_sync.py::async_rebuild_dashboard::async_save storage saves the live dashboard config, its version and a timestamp into the backup store of this entry before a confirmed rebuild writes anything; only the last backup is kept; no actuator effect

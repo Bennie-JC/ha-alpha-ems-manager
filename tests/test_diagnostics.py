@@ -1257,6 +1257,60 @@ async def test_load_components_boiler_status_names_the_cause(
     assert "sensor." not in json.dumps(block)
 
 
+def test_current_reserve_kwh_from_percent_and_capacity() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _current_reserve_kwh,
+    )
+
+    def coord(pct, capacity=20.0):
+        return SimpleNamespace(
+            _reserve_floor_percent=lambda: pct,
+            config=SimpleNamespace(battery_capacity_kwh=capacity),
+        )
+
+    assert _current_reserve_kwh(coord(40)) == pytest.approx(8.0)
+    assert _current_reserve_kwh(coord(None)) is None
+    assert _current_reserve_kwh(coord(40, 0)) is None
+    assert _current_reserve_kwh(SimpleNamespace()) is None
+
+
+async def test_insight_passes_current_reserve_to_comparison(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import dataclasses
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {"end_soc_kwh": {"baseline": {"value": 2.5, "label": "model"}}},
+    )
+    with (
+        patch.object(coordinator, "_reserve_floor_percent", return_value=40),
+        patch.object(
+            coordinator,
+            "config",
+            dataclasses.replace(coordinator.config, battery_capacity_kwh=20.0),
+        ),
+    ):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["baseline_reserve_respected"] is False
+    assert cmp["baseline_end_soc_below_reserve_kwh"] == 5.5
+    with patch.object(coordinator, "_reserve_floor_percent", return_value=None):
+        payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["baseline_reserve_respected"] is None
+    assert cmp["baseline_end_soc_below_reserve_kwh"] is None
+
+
 async def test_insight_block_has_all_keys_and_none_without_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -1368,6 +1422,8 @@ async def test_insight_comparison_settles_the_stored_day(
     assert empty["realised_cost_eur"] is None
     assert empty["saving_vs_baseline_eur"] is None
     assert empty["reason"] == "no_closed_day"
+    assert empty["baseline_reserve_respected"] is None
+    assert empty["baseline_end_soc_below_reserve_kwh"] is None
 
     yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
     coordinator.evidence_store.merge_section(
@@ -5321,8 +5377,8 @@ def _qh_zero_totals() -> dict:
         "planned_sum_kwh": 0.0,
         "measured_sum_kwh": 0.0,
         "quarters_without_value": 0,
-        "planned_sum_not_a_plan": None,
-        "capacity_reason": "battery_capacity_unknown",
+        "planned_sum_not_a_plan": True,
+        "planned_sum_basis": "rolling_first_rows",
     }
 
 
@@ -5382,7 +5438,7 @@ def _qh_rows() -> list:
     ]
 
 
-def test_quarter_history_window_totals_flag_against_capacity() -> None:
+def test_quarter_history_window_totals_above_capacity_is_not_a_plan() -> None:
     above = _qh_totals(_qh_rows(), 22.8)
     assert above == {
         "quarters": 2,
@@ -5390,19 +5446,32 @@ def test_quarter_history_window_totals_flag_against_capacity() -> None:
         "measured_sum_kwh": -7.0,
         "quarters_without_value": 2,
         "planned_sum_not_a_plan": True,
-        "capacity_reason": None,
+        "planned_sum_basis": "rolling_first_rows",
     }
-    below = _qh_totals(_qh_rows(), 40.0)
-    assert below["planned_sum_not_a_plan"] is False
-    assert below["capacity_reason"] is None
 
 
-def test_quarter_history_window_totals_capacity_unknown() -> None:
+def test_quarter_history_window_totals_below_capacity_is_still_not_a_plan() -> None:
+    rows = [{"planned_battery_kwh": -5.2, "measured_battery_kwh": 0.45}]
+    below = _qh_totals(rows, 40.0)
+    assert below["planned_sum_not_a_plan"] is True
+    assert below["planned_sum_basis"] == "rolling_first_rows"
+    assert below["planned_sum_kwh"] == -5.2
+    assert below["measured_sum_kwh"] == 0.45
+    assert below["quarters"] == 1
+    assert below["quarters_without_value"] == 0
+    assert "capacity_reason" not in below
+
+
+def test_quarter_history_window_totals_unknown_capacity_is_not_a_plan() -> None:
     for capacity in (None, 0, -5.0, "x"):
         totals = _qh_totals(_qh_rows(), capacity)
-        assert totals["planned_sum_not_a_plan"] is None
-        assert totals["capacity_reason"] == "battery_capacity_unknown"
+        assert totals["planned_sum_not_a_plan"] is True
+        assert totals["planned_sum_basis"] == "rolling_first_rows"
+        assert "capacity_reason" not in totals
         assert totals["planned_sum_kwh"] == -30.0
+        assert totals["measured_sum_kwh"] == -7.0
+        assert totals["quarters"] == 2
+        assert totals["quarters_without_value"] == 2
 
 
 def _finance_row(day: str, version: str, cost: float) -> dict:
@@ -5520,7 +5589,11 @@ def _assert_populated_reconciliation(block: dict) -> None:
     # Ledger: total_eur - self_consumption_total_eur; evaluation: plain - actual.
     assert (first["ledger_saving_eur"], first["evaluation_saving_eur"]) == (4.0, 0.5)
     assert first["difference_eur"] == 3.5
-    assert set(first["terms"]) == {"ledger_soc_adjust_eur", "load_basis_offset_eur"}
+    assert set(first["terms"]) == {
+        "ledger_soc_adjust_eur",
+        "load_basis_offset_eur",
+        "baseline_soc_value_eur",
+    }
     assert "explained_eur" in first and "unexplained_eur" in first
     assert "common_total_explained_eur" in block
     assert (second["ledger_saving_eur"], second["evaluation_saving_eur"]) == (0.5, 0.5)
@@ -6593,7 +6666,9 @@ def test_diagnostics_finance_days_missing_days() -> None:
 
     from custom_components.alpha_ems_manager.diagnostics import (
         _finance_days_block,
-        _missing_finance_days,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.finance_gaps import (
+        missing_finance_days,
     )
 
     def block(days):
@@ -6610,7 +6685,7 @@ def test_diagnostics_finance_days_missing_days() -> None:
     empty = block([])
     assert empty["missing_days"] == []
     assert empty["reason"] == "no sealed finance days stored yet"
-    assert _missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
+    assert missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
 
 
 # --- planned_vs_feasible (#4149) ---------------------------------------------
@@ -6814,6 +6889,11 @@ def test_write_feasibility_lp_shadow_has_fixed_keys() -> None:
         "cost_difference": 0.25,
         "energy_without": {"charge_kwh": 1.0, "discharge_kwh": 2.0},
         "energy_with": {"charge_kwh": 1.5, "discharge_kwh": 2.5},
+        "cost_without_excl_penalty": 0.5,
+        "cost_with_excl_penalty": 0.7,
+        "cost_difference_excl_penalty": 0.2,
+        "penalty_without": 0.5,
+        "penalty_with": 0.55,
         "extra": "dropped",
     }
     coord = SimpleNamespace(ems_shadow=SimpleNamespace(write_budget_shadow=record))
@@ -6826,8 +6906,14 @@ def test_write_feasibility_lp_shadow_has_fixed_keys() -> None:
         "cost_difference",
         "energy_without",
         "energy_with",
+        "cost_without_excl_penalty",
+        "cost_with_excl_penalty",
+        "cost_difference_excl_penalty",
+        "penalty_without",
+        "penalty_with",
     }
     assert block["cost_difference"] == 0.25
+    assert block["cost_difference_excl_penalty"] == 0.2
     assert block["energy_with"]["discharge_kwh"] == 2.5
     # The coordinator's own shadow never supplies it.
     other = SimpleNamespace(write_feasibility_shadow={"lp_shadow": {"solves": 9}})
@@ -7457,13 +7543,64 @@ def test_planned_cost_diagnosis_entry_keys_and_missing_input() -> None:
         "issued_filled_quarters",
         "issued_coverage",
         "missing_input",
+        "issued_failure_reason",
     }
     assert set(per_day[0]) == base
     assert per_day[0]["missing_input"] is None
     assert set(per_day[1]) == base | {"previous_reason"}
     assert per_day[1]["previous_reason"] == "no_issued_plan"
     assert per_day[1]["missing_input"] == "unknown"
+    assert per_day[1]["issued_failure_reason"] is None
     assert counts == {"has_value": 1, "no_input": 1}
+
+
+def _store_with(regret: dict | None) -> SimpleNamespace:
+    day = {} if regret is None else {"regret": regret}
+    return SimpleNamespace(get_day=lambda _d: day)
+
+
+def _diagnose_one(store: Any) -> dict[str, Any]:
+    rows = [
+        {
+            "date": "2026-06-02",
+            "planned_net_cost_eur": None,
+            "reasons": {"planned_net_cost_eur": "no_input"},
+        }
+    ]
+    coord = SimpleNamespace(evidence_store=store)
+    return diagnostics._planned_cost_diagnosis(coord, rows)[0][0]
+
+
+def test_planned_cost_missing_input_row_not_completed() -> None:
+    entry = _diagnose_one(_store_with({"steps": {"issued": {"value": 1.5}}}))
+    assert entry["missing_input"] == "row_not_completed"
+    assert entry["issued_failure_reason"] is None
+
+
+def test_planned_cost_missing_input_issued_step_failed_exposes_reason() -> None:
+    entry = _diagnose_one(
+        _store_with(
+            {
+                "steps": {"issued": {"value": None}},
+                "failure_reasons": {"issued": "no_issued_plan"},
+            }
+        )
+    )
+    assert entry["missing_input"] == "issued_step_failed"
+    assert entry["issued_failure_reason"] == "no_issued_plan"
+
+
+def test_planned_cost_missing_input_unknown_only_on_raise_or_no_rule() -> None:
+    def boom(_d: str) -> dict:
+        raise RuntimeError("store down")
+
+    raised = _diagnose_one(SimpleNamespace(get_day=boom))
+    assert raised["missing_input"] == "unknown"
+    assert raised["issued_failure_reason"] is None
+    no_rule = _diagnose_one(
+        _store_with({"steps": {}, "split": "computed", "failure_reasons": {}})
+    )
+    assert no_rule["missing_input"] == "unknown"
 
 
 async def test_evening_hold_probe_reaches_the_diagnostics_payload(
@@ -7975,3 +8112,86 @@ async def test_flex_bias_shadow_outlier_rule_per_day_with_and_without(
     assert flagged["outlier"] is True and flagged["would_adopt"] is False
     assert flagged["err_7d_without_rule_kwh"] == 2.0
     assert flagged["err_7d_with_rule_kwh"] == 0.5
+
+
+def _issued_state(days: dict[str, Any] | None, day: str, *, store: bool = True):
+    from custom_components.alpha_ems_manager.diagnostics import _issued_plan_state
+
+    class _Store:
+        def get_day(self, key: str) -> Any:
+            return days.get(key)
+
+    coordinator = SimpleNamespace(evidence_store=_Store() if store else None)
+    return _issued_plan_state(coordinator, day)
+
+
+def _plan_quarters(count: int) -> dict[str, Any]:
+    quarters = {
+        f"q{i:03d}": {"planned_battery_kwh": {"value": 0.0}} for i in range(count)
+    }
+    return {"plans": {"quarters": quarters}}
+
+
+def test_issued_plan_state_reports_expected_and_missing_quarters() -> None:
+    state = _issued_state({"2026-06-01": _plan_quarters(90)}, "2026-06-01")
+    assert state["state"] == "present"
+    assert (state["quarters"], state["quarters_expected"]) == (90, 96)
+    assert state["quarters_missing"] == 6
+
+
+def test_issued_plan_state_expected_follows_the_clock_change_days() -> None:
+    spring = _issued_state({"2026-03-29": _plan_quarters(92)}, "2026-03-29")
+    assert (spring["quarters_expected"], spring["quarters_missing"]) == (92, 0)
+    autumn = _issued_state({"2026-10-25": _plan_quarters(96)}, "2026-10-25")
+    assert (autumn["quarters_expected"], autumn["quarters_missing"]) == (100, 4)
+
+
+def test_issued_plan_state_empty_plans_miss_every_quarter() -> None:
+    state = _issued_state({"2026-06-01": {"plans": {"quarters": {}}}}, "2026-06-01")
+    assert state["state"] == "no_quarters"
+    assert (state["quarters_expected"], state["quarters_missing"]) == (96, 96)
+
+
+def test_issued_plan_state_error_states_give_none_not_zero() -> None:
+    for state in (
+        _issued_state({}, "2026-06-01", store=False),
+        _issued_state({}, "2026-06-01"),
+        _issued_state({"2026-06-01": {}}, "2026-06-01"),
+    ):
+        assert state["quarters"] is None
+        assert state["quarters_expected"] is None
+        assert state["quarters_missing"] is None
+    assert [
+        _issued_state({}, "2026-06-01", store=False)["state"],
+        _issued_state({}, "2026-06-01")["state"],
+        _issued_state({"2026-06-01": {}}, "2026-06-01")["state"],
+    ] == ["evidence_store_unavailable", "no_evidence_day", "no_plans_section"]
+
+
+async def test_diagnostics_savings_reconciliation_status_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """status_reason explains an unavailable status and is None for ok."""
+    coordinator = setup_integration.runtime_data
+
+    async def block():
+        return (await async_get_config_entry_diagnostics(hass, setup_integration))[
+            "savings_reconciliation"
+        ]
+
+    coordinator._savings_reconciliation = None
+    coordinator._savings_reconciliation_skip = None
+    b = await block()
+    assert b["status"] == "unavailable"
+    assert b["status_reason"] == "runtime_check_not_run"
+    coordinator._savings_reconciliation_skip = "no_finance_day_rows"
+    assert (await block())["status_reason"] == "no_finance_day_rows"
+    coordinator._savings_reconciliation_skip = "check_failed:ValueError"
+    assert (await block())["status_reason"] == "check_failed:ValueError"
+    coordinator._savings_reconciliation_skip = None
+    coordinator._savings_reconciliation = {"status": "ok", "reason": "within"}
+    b = await block()
+    assert b["status"] == "ok" and b["status_reason"] is None
+    coordinator._savings_reconciliation = {"status": "unavailable", "reason": "no day"}
+    assert (await block())["status_reason"] == "no day"
+    coordinator._savings_reconciliation = None

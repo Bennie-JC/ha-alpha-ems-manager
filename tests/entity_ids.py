@@ -36,6 +36,8 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
     "sensor.alpha_ems_battery_owner",
+    "sensor.alpha_ems_battery_grid_charged_today",  # #5484
+    "sensor.alpha_ems_battery_pv_charged_today",  # #5484
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "switch.alpha_ems_ev_charge_now",  # #1009
     "sensor.alpha_ems_ev_decision_reason",  # #1007

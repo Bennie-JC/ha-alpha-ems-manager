@@ -20,7 +20,10 @@ from custom_components.alpha_ems_manager.ems.execution.translate import (
     plan_to_quarter_rows,
 )
 from custom_components.alpha_ems_manager.ems.execution.write_feasibility import (
+    REASON_LAST_SLOT_RESERVED,
     AssessConfig,
+    assess,
+    holds_from_rows,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.model import (
     SolveError,
@@ -32,6 +35,10 @@ from custom_components.alpha_ems_manager.ems.planner.write_budget import (
     refine,
 )
 from custom_components.alpha_ems_manager.ems_bridge import solve_joint_gated
+from custom_components.alpha_ems_manager.ems_plan_view import (
+    build_plan_view,
+    lp_series_rows,
+)
 
 from ..lp_scenario_helpers import STEPS_PER_DAY as N
 from ..lp_scenario_helpers import battery, make_problem
@@ -478,6 +485,71 @@ async def test_shadow_nothing_to_do_is_one_solve() -> None:  # AC-3
     assert record["energy_with"] is None
 
 
+def _fake_plan(objective, penalty=None, with_breakdown=True):
+    plan = SimpleNamespace(objective_eur=objective, steps=[])
+    if with_breakdown:
+        plan.breakdown = SimpleNamespace(penalty_eur=penalty)
+    return plan
+
+
+def _fake_shadow(second, without=3007.42, with_cost=3005.00):
+    return SimpleNamespace(
+        second_plan=second,
+        cost_without=without,
+        cost_with=with_cost,
+        solves=2 if second is not None else 1,
+        forbidden_hold_quarters=1,
+    )
+
+
+def test_shadow_record_excludes_the_slack_penalty() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(3007.42, 3000.0)
+    second = _fake_plan(3005.00, 2999.0)
+    record = ems_runner._lp_shadow_record(_fake_shadow(second), base)
+    assert record["cost_without"] == 3007.42 and record["cost_with"] == 3005.00
+    assert record["penalty_without"] == 3000.0 and record["penalty_with"] == 2999.0
+    assert record["cost_without_excl_penalty"] == pytest.approx(7.42, abs=1e-9)
+    assert record["cost_with_excl_penalty"] == pytest.approx(6.0, abs=1e-9)
+    assert record["cost_difference_excl_penalty"] == pytest.approx(-1.42, abs=1e-9)
+
+
+def test_shadow_record_without_second_plan_has_no_with_figures() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(3007.42, 3000.0)
+    record = ems_runner._lp_shadow_record(_fake_shadow(None, with_cost=None), base)
+    assert record["cost_without_excl_penalty"] == pytest.approx(7.42, abs=1e-9)
+    assert record["cost_with_excl_penalty"] is None
+    assert record["cost_difference_excl_penalty"] is None
+    assert record["penalty_with"] is None
+
+
+@pytest.mark.parametrize("bad", [None, float("nan"), float("inf"), "x", True], ids=str)
+def test_shadow_record_unusable_penalty_gives_none(bad) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(10.0, bad)
+    second = _fake_plan(9.0, 1.0)
+    record = ems_runner._lp_shadow_record(_fake_shadow(second, 10.0, 9.0), base)
+    assert record["penalty_without"] is None
+    assert record["cost_without_excl_penalty"] is None
+    assert record["cost_difference_excl_penalty"] is None
+    assert record["cost_without"] == 10.0
+    assert record["cost_with_excl_penalty"] == pytest.approx(8.0, abs=1e-9)
+
+
+def test_shadow_record_plan_without_breakdown_does_not_raise() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(10.0, with_breakdown=False)
+    second = _fake_plan(9.0, with_breakdown=False)
+    record = ems_runner._lp_shadow_record(_fake_shadow(second, 10.0, 9.0), base)
+    assert record["penalty_without"] is None and record["penalty_with"] is None
+    assert record["cost_with_excl_penalty"] is None
+
+
 async def test_shadow_failed_check_of_the_baseline_is_unknown() -> None:
     from custom_components.alpha_ems_manager import ems_runner
 
@@ -631,3 +703,103 @@ def test_night_charge_default_off_plan_is_unchanged() -> None:
         assert result.enabled is False and result.cost_with is None
         assert base.steps == baseline.steps
         assert _rows(result.plan) == rows
+
+
+# --- night plan and hold_last_slot_reserved (#5588) ---
+# Mode: off by default (option write_budget_constraint); coverage only.
+
+#: One financial write already used: the next unworthy hold meets the reserved
+#: last slot (``hold_last_slot_reserved``), later ones the spent budget.
+RESERVED_USED = 1
+RESERVED_FIXTURES = ("four_peaks", "six_peaks")
+
+
+def _reserved_quarters(plan, used):
+    """Step indices of the hold windows ``assess`` rejects as last-slot-reserved."""
+    config = AssessConfig(
+        day_end_ts=(NOW + timedelta(hours=24)).timestamp(), now_ts=NOW.timestamp()
+    )
+    rows = _rows(plan)
+    holds, charges = holds_from_rows(
+        rows, NOW, NOW + timedelta(hours=24), 0.5, 0.5, None
+    )
+    bad = {
+        v.start_ts
+        for v in assess(holds, charges, used, config).verdicts
+        if v.reason == REASON_LAST_SLOT_RESERVED
+    }
+    out, i = set(), 0
+    while i < len(rows):
+        if rows[i]["action"] != "hold":
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(rows) and rows[j + 1]["action"] == "hold":
+            j += 1
+        first = datetime.fromisoformat(rows[i]["start"]).timestamp()
+        last = datetime.fromisoformat(rows[j]["start"]).timestamp() + 900.0
+        if any(first <= ts < last for ts in bad):
+            out.update(range(i, j + 1))
+        i = j + 1
+    return out
+
+
+def _series(plan, problem):
+    """Rows of the real ``lp_series_rows`` (what display and execution read)."""
+    view = build_plan_view(plan, problem, NOW)
+    return lp_series_rows(view, None, True)
+
+
+@pytest.mark.parametrize("name", RESERVED_FIXTURES)
+def test_night_last_slot_reserved_absent_equals_off(name) -> None:  # AC-1
+    problem = FIXTURES[name]
+    base_a, res_a, rig_a = _run(problem, RESERVED_USED, enabled=False)
+    base_b, res_b, rig_b = _run(
+        problem, RESERVED_USED, enabled=DEFAULT_WRITE_BUDGET_CONSTRAINT
+    )
+    for base, res, rig in ((base_a, res_a, rig_a), (base_b, res_b, rig_b)):
+        assert res.plan is base and res.solves == rig.solves == 1
+        assert res.enabled is False and res.cost_with is None
+    assert _rows(res_a.plan) == _rows(res_b.plan)
+    assert res_a.plan.steps == res_b.plan.steps  # charge/discharge, SoC
+    assert _series(res_a.plan, problem) == _series(res_b.plan, problem)
+    assert res_a.forbidden_hold_quarters == res_b.forbidden_hold_quarters
+
+
+@pytest.mark.parametrize("name", RESERVED_FIXTURES)
+def test_night_last_slot_reserved_hold_is_removed_when_on(name) -> None:  # AC-2, AC-3
+    problem = FIXTURES[name]
+    baseline, result, rig = _run(problem, RESERVED_USED, enabled=True)
+    # The baseline really holds in a quarter the gate rejects for this reason.
+    reserved = _reserved_quarters(baseline, RESERVED_USED)
+    assert reserved
+    base_rows = _rows(baseline)
+    assert all(base_rows[q]["action"] == "hold" for q in reserved)
+    base_series = _series(baseline, problem)
+    assert all(base_series[q]["action"] == "hold" for q in reserved)
+
+    assert result.enabled is True and result.solves == rig.solves == 2
+    assert result.plan is not baseline
+    on_rows = _rows(result.plan)
+    assert len(on_rows) == len(base_rows)
+    for q in reserved:  # no hold left there: it became self_consume
+        assert on_rows[q]["action"] != "hold"
+    assert not _infeasible(result.plan, RESERVED_USED)
+    assert not _reserved_quarters(result.plan, RESERVED_USED)
+    # AC-3: the real lp_series_rows rows of the ON plan, the consumers' input.
+    on_series = _series(result.plan, problem)
+    assert len(on_series) == len(base_series)
+    for q in reserved:
+        assert on_series[q]["action"] != "hold"
+        assert on_series[q]["action"] == "self_consume"
+
+
+@pytest.mark.parametrize("name", RESERVED_FIXTURES)
+def test_night_last_slot_reserved_keeps_floors(name) -> None:  # AC-4
+    problem = FIXTURES[name]
+    _base, result, _rig = _run(problem, RESERVED_USED, enabled=True)
+    lo = problem.battery.capacity_kwh * problem.battery.min_soc_frac - 1e-6
+    assert all(
+        lo <= s.soc_kwh <= problem.battery.capacity_kwh + 1e-6
+        for s in result.plan.steps
+    )

@@ -96,6 +96,7 @@ def test_the_unarmed_block_has_the_same_keys_as_the_writer_snapshot() -> None:
     assert block["financial_protects_charge"] is False
     assert block["slot_protection"] is False
     assert block["day_hold_planned"] is False
+    assert block["last_slot_released_no_night_charge"] is False
     assert block["financial_plan_slots"] == (
         FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
     )
@@ -105,6 +106,7 @@ def test_the_unarmed_block_has_the_same_keys_as_the_writer_snapshot() -> None:
         "financial_protects_charge",
         "slot_protection",
         "day_hold_planned",
+        "last_slot_released_no_night_charge",
         "financial_plan_slots",
     ):
         assert key in snap

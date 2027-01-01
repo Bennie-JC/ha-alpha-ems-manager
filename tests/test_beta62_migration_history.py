@@ -175,7 +175,7 @@ async def test_options_kept_and_obsolete_keys_only_when_mapped(
         {"_retired_options", "migration_backup", "value_origin"}
         | set(map_permit_options({}))
         | set(map_ev_control_stage({}))
-        | {"inverter_ac_max_kw", "inverter_model"}
+        | {"inverter_ac_max_kw", "inverter_model", "boiler_comfort_c"}
     )
     assert set(options) - added == {
         k for k in fx.OPTIONS if k not in RETIRED and k not in RETIRED_2_13

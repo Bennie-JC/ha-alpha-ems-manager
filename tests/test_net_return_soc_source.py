@@ -129,9 +129,17 @@ def test_flag_resets_when_the_soc_returns():
 
 #: Reads that are not defined in the coordinator class body: inherited from
 #: DataUpdateCoordinator (data, hass), attached by __init__.py (net_return_store,
-#: shadow_log_store) or optional with nothing setting them yet (outage_shadow).
+#: shadow_log_store) or optional with nothing setting them yet (outage_shadow,
+#: boiler_ambient_c: read with getattr and a default, so an unset one is fine).
 _ALLOWED_MISSING = frozenset(
-    {"data", "hass", "net_return_store", "shadow_log_store", "outage_shadow"}
+    {
+        "data",
+        "hass",
+        "net_return_store",
+        "shadow_log_store",
+        "outage_shadow",
+        "boiler_ambient_c",
+    }
 )
 
 
