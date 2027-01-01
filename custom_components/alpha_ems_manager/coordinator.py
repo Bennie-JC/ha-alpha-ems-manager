@@ -120,7 +120,9 @@ from .backup_reserve import (
     FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
+    FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
+    FINANCIAL_RESTORE_RESERVED_WRITES,
     GUARD_INVERTER,
     KIND_FINANCIAL,
     KIND_FINANCIAL_END,
@@ -913,6 +915,10 @@ from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
+from .ems.insight.write_budget_shadow import (
+    OUTCOME_FINANCIAL_WRITE,
+    evaluate_write_budget_shadow,
+)
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
@@ -4091,6 +4097,10 @@ def _finite_number(value: Any) -> bool:
     )
 
 
+_WRITE_BUDGET_SHADOW_MAX_RECORDS = 48
+_WRITE_BUDGET_SHADOW_DAYS = 3
+
+
 def _real_worthy(writer: Any) -> bool | None:
     """The real gate's worthy verdict of this round, ``None`` when not a bool."""
     value = getattr(writer, "last_slot_worthy", None)
@@ -4499,6 +4509,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.holding_benefit: dict[str, Any] | None = None
         # Shadow of the last-slot worthy rule with the hold value (display only).
         self.hold_value_shadow: dict[str, Any] | None = None
+        # Latest write-budget shadow result per local day (memory only) and
+        # the capped decision records it is computed from.
+        self.write_budget_shadow_days: dict[str, dict[str, Any]] = {}
+        self._write_budget_shadow_records: dict[str, list[dict[str, Any]]] = {}
         # Write-budget feasibility of the planned holds (shadow, memory only).
         self.write_feasibility_shadow: dict[str, Any] | None = None
         self._insight_day: date | None = None
@@ -5820,6 +5834,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _refusal,
                 hold_level_pct=float(target),
                 worthy_real=_real_worthy(writer),
+                writer=writer,
             )
             writer.note_hold_skip(
                 _refusal,
@@ -5864,6 +5879,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 skip,
                 hold_level_pct=float(target),
                 worthy_real=_real_worthy(writer),
+                writer=writer,
             )
             if skip is not None:
                 loss_eur = (
@@ -5905,6 +5921,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None,
                 hold_level_pct=float(target),
                 worthy_real=_real_worthy(writer),
+                writer=writer,
             )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -7795,6 +7812,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         reason: str | None = None,
         hold_level_pct: float | None = None,
         worthy_real: bool | None = None,
+        writer: Any = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
@@ -7802,7 +7820,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A refused or no-write row repeating the newest row of the day (same
         window, outcome and reason) is not added again and leaves
         ``_hold_gate_open`` alone.
+
+        The write-budget shadow (memory only, read only) runs first, whether or
+        not the comparison store exists.
         """
+        try:
+            self._note_write_budget_shadow(
+                now,
+                until,
+                plan_benefit,
+                window_ok,
+                protects,
+                outcome,
+                reason,
+                writer,
+            )
+        except Exception:  # a shadow record must never break the gate
+            _LOGGER.debug("write budget shadow failed", exc_info=True)
         try:
             store = getattr(self, "hold_gate_comparison_store", None)
             if store is None or not getattr(
@@ -7843,6 +7877,59 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate
             _LOGGER.debug("hold gate comparison record failed", exc_info=True)
+
+    def _note_write_budget_shadow(
+        self,
+        now: datetime,
+        until: datetime,
+        plan_benefit: Any,
+        window_ok: bool,
+        protects: bool,
+        outcome: str | None,
+        reason: str | None,
+        writer: Any,
+    ) -> None:
+        """Keep the day's decisions and the evaluator's latest result (shadow)."""
+        key = hgc.day_key(now, dt_util.get_default_time_zone())
+        records = self._write_budget_shadow_records.setdefault(key, [])
+        records.append(
+            {
+                "start": until.isoformat(),
+                "window": bool(window_ok),
+                "benefit": plan_benefit,
+                "hold_value": _holding_value(self),
+                "protects": bool(protects),
+                "outcome": (
+                    OUTCOME_FINANCIAL_WRITE
+                    if outcome == hgc.OUTCOME_WRITTEN
+                    else outcome
+                ),
+                "skip_reason": reason,
+            }
+        )
+        del records[:-_WRITE_BUDGET_SHADOW_MAX_RECORDS]
+        for old in sorted(self._write_budget_shadow_records)[
+            :-_WRITE_BUDGET_SHADOW_DAYS
+        ]:
+            self._write_budget_shadow_records.pop(old, None)
+            self.write_budget_shadow_days.pop(old, None)
+        spent = None
+        counters = getattr(writer, "write_counters", None)
+        if counters is not None:
+            spent = counters(now.date().isoformat())[0]
+        self.write_budget_shadow_days[key] = evaluate_write_budget_shadow(
+            list(records),
+            spent,
+            FINANCIAL_MAX_WRITES_PER_DAY,
+            FINANCIAL_RESTORE_RESERVED_WRITES,
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            floor_option_on=bool(
+                getattr(self.config, "financial_raise_min_benefit_floor", False)
+            ),
+            release_option_on=_release_option(self.config),
+            grid_charge_ahead=bool(getattr(writer, "charge_ahead", False)),
+            day_hold_planned=bool(getattr(writer, "day_hold_planned", False)),
+        )
 
     def _runner_holds(self, day: str) -> list[Any]:
         """The runner's stored hold settlements of the local ``day`` (read only)."""
