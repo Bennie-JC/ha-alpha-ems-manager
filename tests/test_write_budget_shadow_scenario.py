@@ -20,7 +20,8 @@ def _run(spent, **kw):
 
 
 def test_scenario_one_extra_write_with_one_plan_slot_left() -> None:
-    # 14 of the 15 plan slots spent: the refused hold gets the last one.
+    # 14 written + the refused hold itself = 15 of 15 plan slots (AC-2): the
+    # hold takes the 15th plan slot, the restore slot stays reserved.
     fig = _run(14)
     assert tuple(fig) == WRITE_BUDGET_SHADOW_KEYS
     assert fig["extra_financial_writes"] == 1
@@ -58,8 +59,6 @@ def test_malformed_input_gives_empty_result_and_never_raises() -> None:
 def test_block_exposes_scenario_and_stays_unavailable_without_store() -> None:
     from types import SimpleNamespace
 
-    from homeassistant.util import dt as dt_util
-
     from custom_components.alpha_ems_manager import diagnostics as diag
 
     assert _write_budget_shadow_block(SimpleNamespace()) == {"available": False}
@@ -75,4 +74,3 @@ def test_block_exposes_scenario_and_stays_unavailable_without_store() -> None:
     block = diag._write_budget_shadow_block(coord)
     assert block["recent_days"]["2020-01-01"]["scenarios"] == {"limit_16": fig}
     assert block["recent_days"]["2020-01-02"]["scenarios"] == {}
-    assert dt_util is not None

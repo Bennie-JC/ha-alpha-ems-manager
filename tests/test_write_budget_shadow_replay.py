@@ -96,6 +96,24 @@ async def test_replay_shows_the_shadow_figures_in_diagnostics(env) -> None:
     assert scenario == {k: today[k] for k in WRITE_BUDGET_SHADOW_KEYS}
 
 
+async def test_replay_refused_hold_in_the_last_plan_slot(env) -> None:
+    """AC-2: 14 written + the refused hold = 15 of 15 plan slots.
+
+    The restore slot stays reserved. Both figures are expected to be 1: the
+    live figure (live limit 16 after D-0607) and the fixed ``limit_16``
+    scenario, which are equal for this fixture.
+    """
+    env.coord.write_budget_shadow_store = SimpleNamespace(
+        days={}, schedule_save=lambda: None
+    )
+    _note(env.coord, _writer(spent=14), START, 0.0, "refused", REFUSED, 1.2)
+    today = _write_budget_shadow_block(env.coord)["today"]
+    assert today["extra_financial_writes"] == 1  # live figure
+    assert today["scenarios"]["limit_16"]["extra_financial_writes"] == 1  # scenario
+    assert today["within_budget"] is True
+    assert today["scenarios"]["limit_16"]["within_budget"] is True
+
+
 async def test_replay_over_budget_is_caught(env) -> None:
     """Sensitivity: one more spent write leaves no slot for the release."""
     _replay(env.coord)
