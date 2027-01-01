@@ -8147,6 +8147,7 @@ class ShadowRunner:
                 now=now,
                 base_c=boiler.t_min_c,
                 violations=(),
+                legionella_run=_tracker(coordinator).run_open,
             )
         except Exception:
             _LOGGER.debug("Boiler write failed", exc_info=True)

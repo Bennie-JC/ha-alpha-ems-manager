@@ -723,6 +723,17 @@ De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit 
 
 Reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
+### Laatste slot vrijgeven zonder nachtlading (`release_last_slot_without_night_charge`)
+
+**Standaard: uit.** Geavanceerde opties. Wordt nooit door een migratie aangezet.
+
+| | |
+|---|---|
+| **UIT** | Zoals voorheen: het laatste dagelijkse financiële reserve-schrijfslot blijft gereserveerd voor een hold van minstens 0,10 euro en minstens 60 minuten (of een hold die een geplande lading beschermt). Andere holds worden geweigerd en geteld onder `hold_last_slot_reserved`. |
+| **AAN** | Het laatste slot staat ook open voor een hold die op zichzelf niet de moeite waard is, als er geen netgevoede lading voorligt in het plan en geen daglange hold gepland is. Het dagelijkse schrijfbudget blijft 4. |
+
+Dit verschilt van `reserve_slot_requires_grid_charge`: die optie geeft het lading-vooruit-slot vrij (het slot dat achterblijft zolang er een lading voorligt) als alleen PV-gevoede lading gepland is, terwijl deze optie het laatste slot vrijgeeft voor een hold die niet de moeite waard is. Verandert de vrijgave het oordeel, dan is diagnostics `backup_reserve.last_slot_released_no_night_charge` waar. Het plan, de reservevloer, de eigen 10 %-afsluiting van de omvormer en de omvormerregisters worden nooit gewijzigd.
+
 ### Kwartieroverdracht (`quarter_handover_continues`)
 
 **Standaard: aan.** Geavanceerde opties. Een opgeslagen configuratie zonder de sleutel telt als aan; expliciet uit herstelt het gedrag van beta.113.

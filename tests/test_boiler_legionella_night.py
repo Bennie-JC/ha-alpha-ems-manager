@@ -27,7 +27,7 @@ from tests.test_ems_bridge_boiler import T0, _coord, _legionella_coord
 from tests.test_investment_plan_unchanged import _night_problem, _wear
 
 
-def _plan_and_writes(coord):
+def _plan_and_writes(coord, **write_kwargs):
     boiler = r.boiler_from_options(coord, {}, now=T0)  # default configuration
     assert boiler is None
     plan = build_and_solve(_night_problem(_wear({}).eur_per_dc_kwh))
@@ -43,6 +43,7 @@ def _plan_and_writes(coord):
             state=BoilerWriteState(),
             now=T0,
             base_c=45.0,
+            **write_kwargs,
         )
     )
     return plan, res, hass.services.async_call.await_count
@@ -100,3 +101,18 @@ def test_night_plan_unchanged_with_default_and_learned_legionella_thresholds() -
         assert plain[0].emergency_floor_kwh == after[0].emergency_floor_kwh
         assert plain[0].physical_floor_kwh == after[0].physical_floor_kwh
         assert (plain[1].status, plain[2]) == (after[1].status, after[2])
+
+
+def test_night_plan_unchanged_with_legionella_run_argument_absent_or_false() -> None:
+    """Mode: off by default (#5458). No run open: the new argument changes nothing."""
+    absent = _plan_and_writes(_coord({"sensor.tank": "45.0"}))
+    explicit = _plan_and_writes(_coord({"sensor.tank": "45.0"}), legionella_run=False)
+    (a, res_a, writes_a), (b, res_b, writes_b) = absent, explicit
+    assert float(a.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(a.charge_ac_kwh, b.charge_ac_kwh)
+    assert np.array_equal(a.discharge_ac_kwh, b.discharge_ac_kwh)
+    assert np.array_equal(a.soc_kwh, b.soc_kwh)
+    assert a.emergency_floor_kwh == b.emergency_floor_kwh
+    assert a.physical_floor_kwh == b.physical_floor_kwh
+    assert (res_a.status, res_a.detail) == (res_b.status, res_b.detail)
+    assert writes_a == writes_b == 0

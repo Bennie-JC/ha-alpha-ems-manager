@@ -91,17 +91,23 @@ def boiler_write_decision(
     control_mode: str,
     ownership: Decision,
     gate_close_release: bool = False,
+    legionella_run: bool = False,
 ) -> BoilerWriteDecision:
     """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins.
 
     ``gate_close_release`` skips only the permit check. Mode, device and range
     validity and the yield window still apply. Only the edge-triggered release
     of ``boiler_release_on_gate_close`` passes it.
+
+    ``legionella_run`` (a recognised legionella run is open) skips the write with
+    reason ``legionella_run``: the boiler heats itself above max on purpose.
     """
     if not gate_close_release and options.get(CONF_PERMIT_BOILER) is not True:
         return BoilerWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
         return BoilerWriteDecision(SKIPPED, "mode_not_active")
+    if legionella_run:
+        return BoilerWriteDecision(SKIPPED, "legionella_run")
     device = options.get(CONF_BOILER_DEVICE)
     if not isinstance(device, str) or not device.strip():
         return BoilerWriteDecision(INVALID, "no_device")
@@ -387,6 +393,7 @@ async def async_write_boiler_setpoint(
     violations: Any = (),
     force: bool = False,
     gate_close_release: bool = False,
+    legionella_run: bool = False,
 ) -> WriteResult:
     """Send the boiler setpoint when every gate allows; never raises.
 
@@ -407,6 +414,7 @@ async def async_write_boiler_setpoint(
         control_mode=control_mode,
         ownership=ownership,
         gate_close_release=gate_close_release,
+        legionella_run=legionella_run,
     )
     if decision.status != WRITE:
         return _result(state, WriteResult(decision.status, decision.reason))
