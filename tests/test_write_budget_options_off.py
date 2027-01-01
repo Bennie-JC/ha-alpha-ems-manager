@@ -41,6 +41,7 @@ FLOOR = "financial_raise_min_benefit_floor"
 RELEASE = "release_last_slot_without_night_charge"
 START = datetime(2026, 12, 19, 22, 0, tzinfo=UTC)
 Q = 900.0
+USED = 1  # writes used today: the night then reaches the last slot
 T0 = START.timestamp()
 
 # option key -> (DEFAULT constant name read by the builder, SourceConfig field)
@@ -54,8 +55,12 @@ def _entry(**options):
     return SimpleNamespace(options=dict(options), data={})
 
 
-def _night_rows():
-    """Hand-made night: hold x3, a grid-fed charge, hold x3, a reserve raise."""
+def _night_rows(grid_fed: bool = False):
+    """Hand-made night: hold x3, a charge, hold x3, a discharge (a reserve raise).
+
+    The charge is PV-fed by default, so the release option (ON) would change the
+    verdict; ``grid_fed=True`` gives the grid-fed night.
+    """
 
     def row(i, action, kw, **extra):
         return {
@@ -67,23 +72,32 @@ def _night_rows():
 
     return (
         [row(i, "hold", 0.0) for i in range(3)]
-        + [row(3, "charge", 5.0, import_kw=6.0, house_load_kw=1.0, pv_kw=0.0)]
+        + [
+            row(
+                3,
+                "charge",
+                5.0,
+                import_kw=6.0 if grid_fed else 0.0,
+                house_load_kw=1.0,
+                pv_kw=0.0 if grid_fed else 6.0,
+            )
+        ]
         + [row(i, "hold", 0.0) for i in range(4, 7)]
         + [row(7, "discharge", -3.0)]
     )
 
 
-def _night_results(release: bool):
+def _night_results(release: bool, grid_fed: bool = False):
     """``assess`` and ``infeasible_steps`` of the night under one option value."""
-    rows = _night_rows()
+    rows = _night_rows(grid_fed)
     day_end = START + timedelta(hours=24)
     cfg = AssessConfig(now_ts=T0, release_last_slot_without_night_charge=release)
     holds, charges = holds_from_rows(
         rows, START, day_end, 0.5, None, grid_fed_only=release
     )
     return (
-        assess(holds, charges, 2, cfg),
-        infeasible_steps(rows, START, day_end, 0.5, None, 2, cfg),
+        assess(holds, charges, USED, cfg),
+        infeasible_steps(rows, START, day_end, 0.5, None, USED, cfg),
     )
 
 
@@ -120,14 +134,35 @@ def test_absent_equals_explicit_false_for_assess_and_infeasible_steps() -> None:
     assert AssessConfig() == AssessConfig(release_last_slot_without_night_charge=False)
     hold = PlannedHold(T0, 4 * Q, 0.5, None)
     assert assess([hold], [], 2, AssessConfig(now_ts=T0)) == assess(
-        [hold], [], 2, AssessConfig(now_ts=T0, release_last_slot_without_night_charge=False)
+        [hold],
+        [],
+        2,
+        AssessConfig(now_ts=T0, release_last_slot_without_night_charge=False),
     )
 
 
+@pytest.mark.parametrize("grid_fed", [False, True])
+def test_default_assess_config_equals_explicit_false_on_the_night(grid_fed) -> None:
+    """``AssessConfig()`` and an explicit False agree on both night variants."""
+    rows = _night_rows(grid_fed)
+    day_end = START + timedelta(hours=24)
+    results = []
+    for cfg in (
+        AssessConfig(now_ts=T0),
+        AssessConfig(now_ts=T0, release_last_slot_without_night_charge=False),
+    ):
+        holds, charges = holds_from_rows(rows, START, day_end, 0.5, None)
+        results.append(
+            (
+                assess(holds, charges, USED, cfg),
+                infeasible_steps(rows, START, day_end, 0.5, None, USED, cfg),
+            )
+        )
+    assert results[0] == results[1]
+
+
 @pytest.mark.parametrize("option", list(_OPTIONS))
-def test_flipped_default_is_caught_by_the_assertion_helper(
-    option, monkeypatch
-) -> None:
+def test_flipped_default_is_caught_by_the_assertion_helper(option, monkeypatch) -> None:
     explicit = SourceConfig.from_entry(_entry(**{FLOOR: False, RELEASE: False}))
     monkeypatch.setattr(mod, _OPTIONS[option], True)
     patched = SourceConfig.from_entry(_entry())
@@ -152,14 +187,14 @@ async def test_floor_absent_or_false_same_hold_gate_result_for_a_004_raise(
     assert dict(writer._real.hold_skips_today) == {}
 
 
-async def _night_run(setup, monkeypatch, flags):
-    _wrap_options(setup, **flags)
-    facts = await _scenario_31_12(setup, monkeypatch, None)
+async def _night_run(s, monkeypatch, flags):
+    _wrap_options(s, **flags)
+    facts = await _scenario_31_12(s, monkeypatch, None)
     slim = {
         q: (f["raised"], f["available"], f["financial_today"], f["skips"])
         for q, f in facts.items()
     }
-    return slim, _levels(setup)
+    return slim, _levels(s)
 
 
 @pytest.mark.parametrize("which", ["absent", "false"])
