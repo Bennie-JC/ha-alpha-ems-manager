@@ -8036,7 +8036,11 @@ class ShadowRunner:
             _LOGGER.debug("EV write failed", exc_info=True)
 
     def _boiler_intent_for(
-        self, now: datetime, outcome: Any, inputs: Any
+        self,
+        now: datetime,
+        outcome: Any,
+        inputs: Any,
+        comfort_c: float | None = None,
     ) -> BoilerIntent | None:
         """Intent for this quarter from the fresh plan's boiler row, or None."""
         boiler = getattr(inputs, "boiler", None)
@@ -8056,6 +8060,7 @@ class ShadowRunner:
             now=now,
             low_c=boiler.t_min_c,
             high_c=boiler.t_max_c,
+            comfort_c=comfort_c,
         )
         self._boiler_intent = intent
         return intent
@@ -8090,7 +8095,16 @@ class ShadowRunner:
             if boiler is None:
                 return
             intent = (
-                None if fallback_only else self._boiler_intent_for(now, outcome, inputs)
+                None
+                if fallback_only
+                else self._boiler_intent_for(
+                    now,
+                    outcome,
+                    inputs,
+                    _boiler_comfort_target(
+                        ev_options(coordinator), boiler.t_min_c, boiler.t_max_c
+                    ),
+                )
             )
             self._boiler_base_c = boiler.t_min_c
             guard = self.input_guard
