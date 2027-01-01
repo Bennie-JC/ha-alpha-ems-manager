@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 
 import pytest
 
@@ -1482,3 +1483,68 @@ def test_missing_days_card_is_conditional_on_the_attribute():
             "above": 0,
         }
     ]
+
+
+def _fin_attr(_entity, name):
+    """A filled attribute value by name: list, window, reason, day or number."""
+    if name in ("window", "period"):
+        return "2026-03-01/2026-03-31"
+    if name in ("incomplete_day_details", "missing_days", "missing_dates"):
+        return [{"reason": "measurement_gap"}]
+    if name.endswith(("_reason", "_reason_code")) or name in (
+        "status",
+        "reconciliation_status",
+    ):
+        return "mismatch" if name == "reconciliation_status" else "no_day_data"
+    if name.endswith("_regime"):
+        return "netting_2026"
+    if name.endswith("_text"):
+        return "Some text"
+    if name.endswith("_date") or name.endswith("_day"):
+        return "2026-03-05"
+    if name.endswith("days") or name.endswith("_minutes"):
+        return 3
+    return 1.5
+
+
+#: Attribute/state sets a financial markdown card is rendered with.
+_FIN_SOURCES = {
+    "filled": (lambda e: "1.5", _fin_attr),
+    "empty": (lambda e: "unknown", lambda e, n: None),
+}
+
+_FIN_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+@pytest.mark.parametrize("mode", sorted(_FIN_SOURCES))
+def test_dutch_financial_view_text_has_no_english_units_or_raw_text(mode):
+    """#5548: no 'EUR', 'cycles', ISO date, friendly_name or None in nl cards."""
+    from jinja2 import Environment
+
+    config = build_dashboard(FULL, registry_resolver(_all_present(), ENTRY_ID), "nl")
+    cards = [c for c in _view_cards(config, "financial") if "content" in c]
+    assert len(cards) >= 7
+    state, attr = _FIN_SOURCES[mode]
+    env = Environment()
+    env.globals["states"] = state
+    env.globals["state_attr"] = attr
+    for card in cards:
+        text = env.from_string(card["content"]).render()
+        where = card.get("title") or text[:30]
+        for bad in (" EUR", "EUR ", "cycles", "friendly_name", "None", " years"):
+            assert bad not in text, (where, bad)
+        assert not _FIN_ISO_DATE.search(text), where
+        assert not re.search(r"\d\.\d", text), (where, "decimal dot")
+
+
+def test_payback_row_dutch_decimal_comma_english_keeps_the_dot():
+    boiler = "sensor.reg_payback_boiler"
+    for lang, expected in (("nl", "4,2 jaar"), ("en", "4.2 years")):
+        config = build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), lang
+        )
+        title = TITLES[lang]["card_payback"]
+        card = next(
+            c for c in _view_cards(config, "financial") if c.get("title") == title
+        )
+        assert expected in _render(card["content"], {boiler: "4.2"}, {boiler: {}})
