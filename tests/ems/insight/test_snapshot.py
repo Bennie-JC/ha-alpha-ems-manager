@@ -254,6 +254,14 @@ def test_terminal_detail_binding_segment_and_recompute(end, lo, binding):
     assert d["x_kwh"] == end - lo
     assert d["breakpoints_kwh"] == (2.0, 6.0)
     assert d["terminal_basis"] == "horizon_tail"
+    assert list(d)[-5:] == [
+        "outlook_price_eur_kwh",
+        "outlook_p25_eur_kwh",
+        "trailing_mean_eur_kwh",
+        "clamp_eur_kwh",
+        "clamp_binding",
+    ]
+    assert all(d[k] is None for k in list(d)[-5:])
     value = min(
         a + s * d["x_kwh"]
         for a, s in zip(d["intercepts_eur"], d["slopes_eur_kwh"], strict=True)
@@ -291,3 +299,14 @@ def test_terminal_detail_none_without_terminal_or_plan():
     assert build(plan()).plan_objective_breakdown is not None
     s = build(None)
     assert s.plan_terminal_detail is None and s.plan_objective_breakdown is None
+
+
+def test_terminal_detail_carries_the_outlook_price_fields():
+    tv = _terminal((0.30, 0.20, 0.05), (2.0, 6.0))
+    outlook = (0.40, 0.20, 0.30, 0.20, "p25")
+    d = dict(snap_mod.terminal_detail(tv, 1.0, 0.5, "conservative_outlook", outlook))
+    assert d["outlook_price_eur_kwh"] == 0.40
+    assert d["outlook_p25_eur_kwh"] == 0.20
+    assert d["trailing_mean_eur_kwh"] == 0.30
+    assert d["clamp_eur_kwh"] == 0.20
+    assert d["clamp_binding"] == "p25"
