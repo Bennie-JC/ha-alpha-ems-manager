@@ -276,7 +276,13 @@ hours and scaled so that one day sums to the learned daily draw. Days that
 overlap a legionella run window are left out. With fewer than 7 complete days,
 or without a learned or overridden daily demand, the draw stays flat. The
 diagnostics block `boiler_plan.draw_profile` shows `source` (`learned` or
-`flat`), `days_used` and the daily total. The electricity lags the draw (the tank
+`flat`), `days_used`, `day_type` (`workday`, `weekend` or `pooled`, for the day
+the plan starts on) and the daily total. The profile is learned per day type:
+once at least 10 complete days of the same type (Saturday and Sunday count as
+weekend, holidays as workdays) exist, that type uses only its own days; below
+that it uses the pooled profile of all days, unchanged. The type is taken per
+quarter step from its local date, so a plan that runs past midnight switches
+profile there. There is no season factor. The electricity lags the draw (the tank
 is heated after the use), so the profile is a proxy for when water is drawn;
 the smoothing softens that lag but does not remove it.
 

@@ -284,7 +284,13 @@ from .ems.execution.translate import (
     suppress_charge_rows_near_full,
 )
 from .ems.forecast.backtest import base_error_spread, build_days
-from .ems.forecast.boiler_draw_profile import BoilerDrawProfile, build_draw_profile
+from .ems.forecast.boiler_draw_profile import (
+    BoilerDrawProfile,
+    build_draw_profile,
+)
+from .ems.forecast.boiler_draw_profile import (
+    day_type_of as draw_day_type_of,
+)
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
 from .ems.forecast.boiler_thermal import band_cop
 from .ems.forecast.challenger import read_gate
@@ -1078,6 +1084,11 @@ def _learned_above_band_factor(coordinator: Any) -> float | None:
 
 
 _last_draw_summary: dict[str, Any] = {}
+#: One sample date per day type (a Monday and a Saturday) for typed profiles.
+_DAY_TYPE_SAMPLES = {
+    "workday": date(2000, 1, 3),
+    "weekend": date(2000, 1, 1),
+}
 #: Local days of boiler energy decomposition kept in memory.
 BOILER_DECOMPOSITION_DAYS = 8
 
@@ -1089,26 +1100,51 @@ def _local_slot(now: datetime) -> int:
 
 def _boiler_draw_profile(
     coordinator: Any, daily_draw: float, now: datetime
-) -> BoilerDrawProfile:
-    """Learned per-quarter draw, flat on any failure; records a summary."""
+) -> tuple[BoilerDrawProfile, dict[str, BoilerDrawProfile]]:
+    """Learned per-quarter draw, flat on any failure; records a summary.
+
+    Returns the profile of the day ``now`` falls on and a profile per day type
+    (workday, weekend), so a horizon that crosses midnight picks the type per
+    step. Each typed profile falls back to the pooled one on thin history.
+    """
     tz = dt_util.DEFAULT_TIME_ZONE
+    today = now.astimezone(tz).date()
     try:
-        profile = build_draw_profile(
-            learned_days(coordinator, before=now.astimezone(tz).date()),
-            daily_draw,
-            window_dates(getattr(_tracker(coordinator), "windows", None), tz),
-        )
+        days = list(learned_days(coordinator, before=today))
+        skip = window_dates(getattr(_tracker(coordinator), "windows", None), tz)
+        by_type = {
+            kind: build_draw_profile(days, daily_draw, skip, plan_day=sample)
+            for kind, sample in _DAY_TYPE_SAMPLES.items()
+        }
+        profile = by_type[draw_day_type_of(today)]
     except Exception:
         _LOGGER.debug("Boiler draw profile failed", exc_info=True)
         profile = build_draw_profile((), daily_draw)
+        by_type = dict.fromkeys(_DAY_TYPE_SAMPLES, profile)
     _last_draw_summary.clear()
     _last_draw_summary.update(
         source=profile.source,
         days_used=profile.days_used,
+        day_type=profile.day_type,
         daily_draw_kwh_th=round(sum(profile.draw), 3),
         peak_quarter_kwh_th=round(max(profile.draw), 4),
     )
-    return profile
+    return profile, by_type
+
+
+def _boiler_step_draw(
+    by_type: Mapping[str, BoilerDrawProfile], now: datetime, steps: int
+) -> list[float]:
+    """Draw per quarter step, the day type taken from each step's local date."""
+    tz = dt_util.DEFAULT_TIME_ZONE
+    start = now.astimezone(tz)
+    slot0 = _local_slot(now)
+    out: list[float] = []
+    for i in range(steps):
+        kind = draw_day_type_of((start + timedelta(minutes=15 * i)).date())
+        draw = by_type[kind].draw
+        out.append(draw[(slot0 + i) % len(draw)])
+    return out
 
 
 def boiler_draw_profile_summary() -> dict[str, Any]:
@@ -1186,7 +1222,7 @@ def _boiler_build(
     # due day. The reachability check sees the same draw as the LP.
     detail = _boiler_draw_detail(coordinator, t_min, t_max, volume, now)
     daily_draw = detail.draw_th
-    profile = _boiler_draw_profile(coordinator, daily_draw, now)
+    _profile, profiles_by_type = _boiler_draw_profile(coordinator, daily_draw, now)
     _last_draw_summary.update(
         basis=detail.source,
         basis_days=detail.days,
@@ -1197,11 +1233,9 @@ def _boiler_build(
         conversion_factor=detail.factor,
         conversion_loss_th_day=detail.loss_th_day,
     )
-    slot0 = _local_slot(now)
-    full = [
-        profile.draw[(slot0 + i) % len(profile.draw)]
-        for i in range(horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS)
-    ]
+    full = _boiler_step_draw(
+        profiles_by_type, now, horizon_steps + BOILER_LEGIONELLA_CHECK_STEPS
+    )
     draw = full[:horizon_steps]
     due_steps = _legionella_due_steps(
         _tracker(coordinator).last_cycle, now, horizon_steps
