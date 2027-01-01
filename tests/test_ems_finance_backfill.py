@@ -864,3 +864,79 @@ async def test_refresh_backfills_ledger_day_when_seal_pass_raises(
     row = decode_row(coord.finance_day_store.get_row(day))
     assert row.data_source == "ledger_backfill"
     assert row.net_result_eur == pytest.approx(0.72)
+
+
+def _gap_rows():
+    return {
+        "2027-03-04": {**SEALED, "date": "2027-03-04"},
+        "2027-03-08": {**SEALED, "date": "2027-03-08"},
+    }
+
+
+async def test_interior_gap_rebuilt_and_labelled_reconstructed(hass) -> None:
+    store = await _store(hass, _gap_rows())
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    for iso in ("2027-03-05", "2027-03-06", "2027-03-07"):
+        row = store.get_row(iso)
+        assert row is not None and row["data_source"] == "reconstructed"
+        assert row["planned_net_cost_eur"] is None  # never derivable, never guessed
+    assert store.get_row("2027-03-04")["data_source"] == "sealed"
+    assert store.get_row("2027-03-08")["data_source"] == "sealed"
+    # the marker still covers only the window before the first stored row
+    assert store.backfill["last"] == "2027-03-03"
+
+
+def _stats_without(first_hour, last_hour):
+    skip = range(first_hour, last_hour)
+    stats = {e: _sums(r, skip=skip) for e, r in RATES.items()}
+    stats[PRICE] = _prices(skip=skip)
+    return stats
+
+
+async def test_interior_gap_without_data_stays_missing_no_retry_same_day(
+    hass,
+) -> None:
+    store = await _store(hass, _gap_rows())
+    coord = _coord(_Hass(), store)
+    # no statistics for 03-06 (hours 120..143); 03-07 lacks its predecessor hour
+    stats = _stats_without(5 * 24, 6 * 24)
+    await _in_loop(coord, _Recorder(stats))
+    assert store.get_row("2027-03-05") is not None
+    assert store.get_row("2027-03-06") is None  # no value invented
+    assert store.get_row("2027-03-07") is None
+    rec = _Recorder(stats)
+    assert await _in_loop(coord, rec) == 0
+    assert rec.calls == []  # not retried on the same local day
+    # the next local day tries again and can now build the days from stored data
+    rec = _Recorder(_stats())
+    written = await _in_loop(coord, rec, NOW + timedelta(days=1))
+    assert rec.calls and written == 2
+    assert store.get_row("2027-03-06")["data_source"] == "reconstructed"
+
+
+async def test_interior_backfill_never_overwrites_stored_row(hass) -> None:
+    rows = {**_gap_rows(), "2027-03-06": {**SEALED, "date": "2027-03-06"}}
+    store = await _store(hass, rows)
+    await _in_loop(_coord(_Hass(), store), _Recorder(_stats()))
+    kept = store.get_row("2027-03-06")
+    assert kept["data_source"] == "sealed" and kept["planned_net_cost_eur"] == 1.5
+    assert store.get_row("2027-03-05")["data_source"] == "reconstructed"
+
+
+def test_candidate_days_interior_gaps_within_window_only() -> None:
+    class _S:
+        backfill = {"first": "2027-03-01", "last": "2027-03-04"}  # noqa: RUF012
+
+        @staticmethod
+        def days():
+            return ["2027-03-05", "2027-03-07", "2027-03-09"]
+
+    today = date(2027, 3, 10)
+    assert fb.candidate_days(_S(), today, backfill_days=10) == [
+        date(2027, 3, 6),
+        date(2027, 3, 8),
+    ]
+    # outside the window (older than backfill_days) a gap is not a candidate
+    assert fb.candidate_days(_S(), today, backfill_days=3) == [date(2027, 3, 8)]
+    tried = {"2027-03-06": "2027-03-10"}
+    assert fb.candidate_days(_S(), today, 10, tried) == [date(2027, 3, 8)]

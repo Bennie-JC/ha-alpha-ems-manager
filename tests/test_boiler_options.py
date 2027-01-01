@@ -524,3 +524,136 @@ def test_ac6_boiler_steering_stays_shadow_only() -> None:
     from custom_components.alpha_ems_manager import config_flow
 
     assert not [k for k in config_flow._BOILER_PAGE_KEYS if k.startswith("permit_")]
+
+
+# --- boiler comfort temperature (shadow option) ---------------------------
+
+from homeassistant.helpers.json import json_dumps  # noqa: E402
+
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    CONF_BOILER_COMFORT_C,
+)
+
+
+def _form_defaults(result: dict[str, Any]) -> dict[str, Any]:
+    return {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+
+
+def _frontend_serialise(result: dict[str, Any]) -> None:
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+
+
+async def test_comfort_field_has_a_derived_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    options = {
+        k: v for k, v in setup_integration.options.items() if k != CONF_BOILER_COMFORT_C
+    }
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _control(hass, setup_integration.entry_id)
+    defaults = _form_defaults(result)
+    assert defaults[CONF_BOILER_COMFORT_C] == (45 + 60) / 2
+    # Display only: the stored options still lack the key.
+    assert CONF_BOILER_COMFORT_C not in setup_integration.options
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("absent", 52.5),
+        (None, 52.5),
+        (30, 45),  # stale below the band: clamped for display
+        (80, 60),  # stale above the band
+        (50, 50),
+    ],
+)
+async def test_comfort_form_serialises_and_submits_defaults(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    stored: Any,
+    expected: float,
+) -> None:
+    options = {
+        k: v for k, v in setup_integration.options.items() if k != CONF_BOILER_COMFORT_C
+    }
+    if stored != "absent":
+        options[CONF_BOILER_COMFORT_C] = stored
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _control(hass, setup_integration.entry_id)
+    _frontend_serialise(result)
+    defaults = _form_defaults(result)
+    assert defaults[CONF_BOILER_COMFORT_C] == expected
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], defaults
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_BOILER_COMFORT_C] == expected
+
+
+@pytest.mark.parametrize("comfort", [44, 61])
+async def test_comfort_outside_band_is_rejected_and_not_saved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, comfort: float
+) -> None:
+    before = dict(setup_integration.options)
+    result = await _control(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            **_form_defaults(result),
+            CONF_BOILER_T_MIN_C: 45,
+            CONF_BOILER_T_MAX_C: 60,
+            CONF_BOILER_COMFORT_C: comfort,
+        },
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "boiler_comfort_out_of_range"}
+    _frontend_serialise(result)
+    assert dict(setup_integration.options) == before
+
+
+async def test_comfort_at_the_band_edges_is_accepted(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    for comfort in (45, 60):
+        result = await _control(hass, setup_integration.entry_id)
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                **_form_defaults(result),
+                CONF_BOILER_T_MIN_C: 45,
+                CONF_BOILER_T_MAX_C: 60,
+                CONF_BOILER_COMFORT_C: comfort,
+            },
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert setup_integration.options[CONF_BOILER_COMFORT_C] == comfort
+
+
+async def test_boiler_submit_does_not_freeze_unrelated_options(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """ffa75d4f: a boiler-only submit adds no option outside the boiler page."""
+    before = set(setup_integration.options)
+    result = await _control(hass, setup_integration.entry_id)
+    on_page = set(_form_defaults(result))
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _form_defaults(result)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    added = set(setup_integration.options) - before
+    assert added <= on_page | {"value_origin"}
+    for unrelated in (
+        "quarter_handover_continues",
+        "serialize_control_writes",
+        "regret_issued_min_coverage",
+        "hold_value_cumulative",
+    ):
+        assert unrelated not in setup_integration.options or unrelated in before

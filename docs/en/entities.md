@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **55 sensors, two binary sensors, one select and one switch** — 59 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
+**In one sentence:** Alpha EMS creates **57 sensors, two binary sensors, one select and one switch** — 61 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning) and the destination explanation sensor (only with the EV shadow joint solve option).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 61 -->
 
 ## Why this matters
 
@@ -116,6 +116,15 @@ the state. `source` is `lp` or `legacy_forecast`.
 `adaptation_applied` and `adaptation_ratio` (whether and how much today's measurement
 rescaled the forecast), `day_type`, `intervals_today`.
 
+**Three whole-day baseline totals (EV excluded; all empty while the forecast is
+withheld or unavailable):** `unadapted_baseline_total_kwh` is the learned baseline
+before today's adaptation (the `baseline_total_kwh` of `battery_plan.forecast.today`).
+`adapted_forecast_total_kwh` is the same forecast after adaptation (measured so far plus
+the adapted remainder; `adapted_total_kwh` in the diagnostics).
+`baseline_forecast_total_kwh` is a deprecated alias with the same value as
+`adapted_forecast_total_kwh`, despite its name: it is not the unadapted baseline. It is
+kept unchanged so existing dashboards keep working.
+
 **When `unknown`?** When there are too few learned days. No forecast is more honest than
 an invented number.
 
@@ -149,6 +158,27 @@ the forecast is withheld or unavailable), `model_days`, `day_type`, `day_type_po
 
 Who currently controls the battery: the integration, you, or another writer. See
 [Battery owner](../ems-ng/BATTERY_OWNER.md) for the kinds and the outcome mapping.
+
+### Battery Grid Charged Today
+
+`sensor.alpha_ems_battery_grid_charged_today` — kWh
+
+Today's battery charge that came from the grid, taken from the battery flow
+register. The energy is measured on the AC side, so it includes conversion
+losses and is not the same as the energy stored in the cells. It is an estimate
+(attribute `label: estimated`). The attribute `coverage_ratio` (0 to 1) says which
+share of today's quarters is recorded, and `quarters_recorded` and
+`quarters_expected` give the counts behind it; a low ratio means the figure
+understates the day. It stays unknown, never 0, while no quarter of today is
+recorded.
+
+### Battery PV Charged Today
+
+`sensor.alpha_ems_battery_pv_charged_today` — kWh
+
+Today's battery charge that came from PV, also measured on the AC side. It is an
+estimate too, with the same attributes (`label: estimated`, `coverage_ratio` from 0
+to 1, `quarters_recorded`, `quarters_expected`) and the same unknown-not-zero rule.
 
 ### Campaign Starts Today
 
@@ -344,6 +374,12 @@ discharging for your own consumption, no command) is shown as `discharge` with
 `starts_at`, `ends_at` and `planned_kwh`; consecutive quarters are merged. No command or
 execution target is created for it. *Economic Action* keeps showing `idle` for such a
 quarter, because natural inverter self-consumption is not an economic execution.
+
+A planned charge that the plan sources only from PV (`pv_charge_not_steerable`: the
+import only serves the house and nothing is bought from the grid) is shown as `hold`
+(PV surplus) in this sensor, in *Next Action*, in *Economic Action* (`idle`) and in the
+decision explanation, not as `charge`. This is display only: the stored plan row and
+the commands derived from it are unchanged. Real grid charge still reads `charge`.
 
 The stretch also reports `price_eur_kwh` (the kWh-weighted average import price over the
 quarters that discharge), `expected_value_eur` (the discharged energy at the import price
@@ -679,6 +715,10 @@ sign convention.
 Today's battery energy throughput. It has **no device class and no state class**, so it is
 never an Energy dashboard source and never becomes long-term statistics. It resets with the
 in-memory accumulator. **Attributes:** `equivalent_cycles`, `nominal_capacity_kwh`.
+The value is `0.000` only for a day with measured minutes and no battery flow. It is
+**unknown** (reason `no_day_data`) when no minute of the local day so far was measured, that
+is, when every elapsed minute is incomplete or the day has just started. The same rule applies
+to Equivalent cycles today.
 
 ## Problem binary sensor
 
@@ -746,7 +786,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 |---|---|---|---|
 | Next action | `sensor.alpha_ems_next_action` | — | `charge`, `discharge`, `hold`, `curtail`, `export` (an executing net-export target) |
 | Decision reason | `sensor.alpha_ems_decision_reason` | — | reason key; attributes `binding` and the explanation parameters |
-| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. A hold names exactly one euro amount (the multi-day net figure when that trade-off applies, else the holding benefit) and one alternative (`discharge_now`, "discharging now"); `benefit_eur`, `alternative`, `alternative_cost_eur` and `reasons` (without `no_alternative`) show that same amount and alternative (display only; the plan and the write gates read other values). A planned hold that is not executed names no amount, the alternative `self_consume` and `benefit_eur` `null`. The state and `text_en`/`text_nl` are a short form of whole sentences (at most 255 characters); `text_full_en` and `text_full_nl` hold the complete explanation, including notes the short form dropped (display only). Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `text_full_en`, `text_full_nl`, `held_at_reserve`, `executed_action`, `executed_reason`, `planned_action`, `plan_differs` (display only: what the quarter decision really does versus the plan's `action`, which stays unchanged), `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh`. A planned hold that is not executed (the write gate refused it, or it is worth nothing and protects no charge) is shown as `self_consume` over its whole window, in the `lp_plan_series` rows too, with the reason `hold_not_executed_no_benefit` ("holding earns nothing, the battery covers the house"); a worthy hold that is written stays `hold`. The decision shown in the `decision` attribute and in the diagnostics `quarter_decision` reads `self_consume` with the same reason; execution still reads the frozen decision. The `decision` attribute also carries `floor_pct` (the rounded write floor in percent, what the inverter stops at) and `floor_basis` (`rounded_write_floor`): `below_reserve` compares the SoC with that floor, so it can show at a SoC above the policy reserve (display only). The diagnostics section `battery_plan.lp_intent` keeps the original LP action in the additive key `lp_intent_raw` While the live selector is in a restart-recovery gate (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) and the reserve read-back is missing or stale, the next action shows the last known intent (else the LP row action, else `native`) instead of `native`, with `recovery` true and `recovery_reason` set; both are `false`/`null` otherwise. The next action also carries `readback_age_s` (age of the reserve read-back in seconds, `null` when unknown). Display only. |
+| Decision explanation | `sensor.alpha_ems_decision_explanation` | — | one sentence (NL or EN, per the Home Assistant language, at most 255 characters) on what the plan does now, with the estimated euro benefit versus leaving the battery idle; shows no euro amount on unconfirmed tariffs. A hold names exactly one euro amount (the multi-day net figure when that trade-off applies, else the holding benefit) and one alternative (`discharge_now`, "discharging now"); `benefit_eur`, `alternative`, `alternative_cost_eur` and `reasons` (without `no_alternative`) show that same amount and alternative (display only; the plan and the write gates read other values). A planned hold that is not executed names no amount, the alternative `self_consume` and `benefit_eur` `null`. The state and `text_en`/`text_nl` are a short form of whole sentences (at most 255 characters); `text_full_en` and `text_full_nl` hold the complete explanation, including notes the short form dropped (display only). Attributes: `action`, `benefit_eur`, `alternative`, `estimate`, `tariffs_confirmed`, `reasons`, `chosen_cost_eur`, `alternative_cost_eur`, `text_en`, `text_nl`, `text_full_en`, `text_full_nl`, `held_at_reserve`, `executed_action`, `executed_reason`, `planned_action`, `plan_differs` (display only: what the quarter decision really does versus the plan's `action`, which stays unchanged), `purchase_value` (what the battery content originally cost, display only; `null` figures with a `reason` when unknown, see `purchase_value` in the diagnostics). While the battery sits at the emergency reserve, this sensor, the next action and the next planned action report `hold` instead of a discharge (`held_at_reserve` is true). When execution refused a planned charge (a tiny top-up while the reserve is met, or a buy without financial reason, or a hold frozen for `below_reserve`: the battery is below its reserve), the next action and this sensor report `hold`, the economic action reports `idle` and the decision reason names the refusal; the raw plan row stays in the attributes `lp_row_action` and `planned_top_up_kwh`. A planned hold that is not executed (the write gate refused it, or it is worth nothing and protects no charge) is shown as `self_consume` over its whole window, in the `lp_plan_series` rows too, with the reason `hold_not_executed_no_benefit` ("holding earns nothing, the battery covers the house"); a worthy hold that is written stays `hold`. The decision shown in the `decision` attribute and in the diagnostics `quarter_decision` reads `self_consume` with the same reason; execution still reads the frozen decision. The `decision` attribute also carries `floor_pct` (the rounded write floor in percent, what the inverter stops at) and `floor_basis` (`rounded_write_floor`): `below_reserve` compares the SoC with that floor, so it can show at a SoC above the policy reserve (display only). The diagnostics section `battery_plan.lp_intent` keeps the original LP action in the additive key `lp_intent_raw` While the live selector is in a restart-recovery gate (`lp_gate_pending`, `lp_recovering`, `recovery_timeout`) and the reserve read-back is missing or stale, the next action shows the last known intent (else the LP row action, else `native`) instead of `native`, with `recovery` true and `recovery_reason` set; both are `false`/`null` otherwise. The next action also carries `readback_age_s` (age of the reserve read-back in seconds, `null` when unknown). Display only. |
 | Destination explanation | `sensor.alpha_ems_destination_explanation` | — | the chosen destination of the next kWh (`battery`, `boiler`, `ev` or `export`) from the EV shadow joint solve; only created with the EV shadow joint solve option, and unknown (never 0) with `unavailable_reason` and `unavailable_reason_text` attributes unless the shadow result is `ok`. Attributes: `reason_en`, `reason_nl`, `runner_up`, a value per kWh for each alternative (the boiler value is the newest finance day's unsteered boiler cost per kWh, and `null` without boiler planning or a qualifying day) and the shadow plan totals; every field is listed in `docs/ems-ng/DESTINATION_EXPLANATION_FIELDS.md`. Adds no notification |
 | Plan horizon | `sensor.alpha_ems_plan_horizon` | h | length of the current plan |
 | Plan net cost | `sensor.alpha_ems_plan_net_cost` | EUR | forecast over a moving horizon, no state class |
@@ -852,6 +892,8 @@ Import saving plus export gain minus wear. Over the sealed days kept, so it can 
 the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. The `baseline` of this sensor is a different attribute from the baseline ids `no_battery` and `plain_self_consumption` of the two savings sensors above. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
 
 Headline savings figure per period: day `ng_net_return_today`, month `ng_net_return_month`, total `net_return_after_wear`. All other savings figures are a different level or day set. The diagnostics block `savings_definitions` lists the same mapping as `headline_per_period`; the table is in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
+
+The attributes `missing_days` (ISO dates, ascending, at most the 8 most recent) and `missing_days_total` list the calendar days inside the stored range that have no finance day row; empty / 0 without gaps. Such a day is rebuilt once per local day from recorder statistics when possible (labelled `reconstructed`, an estimate); see [Diagnostics](diagnostics.md).
 
 `sensor.alpha_ems_payback_total` — **days**
 

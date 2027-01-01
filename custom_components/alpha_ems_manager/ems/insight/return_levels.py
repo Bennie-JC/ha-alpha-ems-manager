@@ -430,6 +430,52 @@ def _components(ledger_day: Any, finance_day: Any) -> dict[str, Any]:
     }
 
 
+def _bridge(
+    *,
+    cash: float | None,
+    wear: float | None,
+    stored: float | None,
+    ledger_saving: float | None,
+    ledger_wear: float | None,
+    ledger_soc_adjust: float | None,
+    evaluation_saving: float | None,
+    difference: float | None,
+    unexplained: float | None,
+) -> dict[str, Any]:
+    """Informational cash -> ledger -> evaluation bridge of one day (pure)."""
+    named = {
+        "cash_saving_eur": cash,
+        "wear_eur": wear,
+        "stored_value_eur": stored,
+        "ledger_saving_eur": ledger_saving,
+        "evaluation_saving_eur": evaluation_saving,
+    }
+    reasons = [f"{name} missing" for name, v in named.items() if v is None]
+    eval_side = (
+        None if cash is None or wear is None or stored is None else cash - wear + stored
+    )
+    remainder = (
+        None
+        if eval_side is None or ledger_saving is None
+        else ledger_saving - eval_side
+    )
+    return {
+        "informational": True,
+        "inputs": {
+            **named,
+            "ledger_wear_eur": ledger_wear,
+            "ledger_soc_adjust_eur": ledger_soc_adjust,
+        },
+        "steps": {
+            "cash_minus_wear_plus_stored_eur": eval_side,
+            "cash_to_ledger_remainder_eur": remainder,
+            "ledger_to_evaluation_difference_eur": difference,
+            "unexplained_eur": unexplained,
+        },
+        "reasons": reasons,
+    }
+
+
 def savings_reconciliation(
     ledger_days: Iterable[Any] | None,
     finance_days: Iterable[FinanceDay],
@@ -448,13 +494,26 @@ def savings_reconciliation(
     both days (stored-value rate, SoC start/end, ``soc_adjust_eur``,
     ``stored_value_eur``, ``load_basis_offset_eur``, ``day_path_gap_eur``; ``None``
     when missing) and the two plain differences of rate and SoC end; no cause is
-    claimed. Each row also has ``terms`` (``ledger_soc_adjust_eur`` and
-    ``load_basis_offset_eur``, each as stored or ``None``), ``explained_eur`` (the
-    "stored-term sum": both terms added, ``None`` when either is missing, never 0)
+    claimed. Each row also has ``terms`` (``ledger_soc_adjust_eur``,
+    ``load_basis_offset_eur`` and ``baseline_soc_value_eur``, the last being
+    ledger ``self_consumption_total_eur`` minus ``self_consumption_realized_eur``;
+    each as stored or ``None``), ``explained_eur`` (the "stored-term sum": all
+    three terms added, ``None`` when any is missing, never 0)
     and ``unexplained_eur`` (``difference_eur`` minus ``explained_eur``, ``None``
-    when either is missing). The remainder holds everything not stored, such as
-    the baseline's own SoC-change value. ``common_total_explained_eur`` and
-    ``common_total_unexplained_eur`` sum only rows where both exist. The sum is a
+    when either is missing). The baseline SoC value is a HYPOTHESIS for part of
+    the remainder, not confirmed on live data and not stated as the cause.
+    Each row also has an informational ``bridge`` (stored figures only):
+    ``inputs`` (evaluation ``cash_saving_eur``, ``wear_eur``, ``stored_value_eur``;
+    ``ledger_saving_eur``; ``evaluation_saving_eur``; the ledger day's own
+    ``ledger_wear_eur`` and ``ledger_soc_adjust_eur`` are echoed, not used),
+    ``steps`` (``cash_minus_wear_plus_stored_eur`` = cash - wear + stored value,
+    ``cash_to_ledger_remainder_eur`` = ledger saving minus that,
+    ``ledger_to_evaluation_difference_eur`` and ``unexplained_eur`` of the second
+    leg) and ``reasons`` (names of missing terms). A missing input gives ``None``
+    (never 0). ``common_total_cash_to_ledger_remainder_eur`` sums only the days
+    where every bridge input exists; no bridge figure feeds any other sum.
+    ``common_total_explained_eur`` and ``common_total_unexplained_eur`` sum only
+    days where all three terms exist. The sum is a
     reading instrument, not a proven cause. ``ledger_headline`` and
     ``evaluation_headline`` (``value``, ``days``, ``window``) are the figures each
     path reports today. ``headline_gap_split`` divides the headline gap into
@@ -507,6 +566,8 @@ def savings_reconciliation(
     counted: list[str] = []
     total_explained = total_unexplained = 0.0
     explained_days = 0
+    total_bridge_remainder = 0.0
+    bridge_days = 0
     for key in sorted(set(ledger) & set(evaluation)):
         led, led_reason = ledger[key]
         ev, ev_reason = evaluation[key]
@@ -529,14 +590,36 @@ def savings_reconciliation(
         led_soc_end = _l("soc_end_kwh")
         soc_adjust = _l("soc_adjust_eur")
         offset = _f("load_basis_offset_eur")
+        plain_total = _l("self_consumption_total_eur")
+        realized = _l("self_consumption_realized_eur")
+        baseline_soc_value = (
+            None if plain_total is None or realized is None else plain_total - realized
+        )
         explained = (
-            None if soc_adjust is None or offset is None else soc_adjust + offset
+            None
+            if soc_adjust is None or offset is None or baseline_soc_value is None
+            else soc_adjust + offset + baseline_soc_value
         )
         unexplained = None if diff is None or explained is None else diff - explained
         if explained is not None and unexplained is not None:
             total_explained += explained
             total_unexplained += unexplained
             explained_days += 1
+        bridge = _bridge(
+            cash=_f("cash_saving_eur"),
+            wear=_f("wear_eur"),
+            stored=_f("stored_value_eur"),
+            ledger_saving=led,
+            ledger_wear=_l("wear_eur"),
+            ledger_soc_adjust=soc_adjust,
+            evaluation_saving=ev,
+            difference=diff,
+            unexplained=unexplained,
+        )
+        bridge_remainder = bridge["steps"]["cash_to_ledger_remainder_eur"]
+        if bridge_remainder is not None and not bridge["reasons"]:
+            total_bridge_remainder += bridge_remainder
+            bridge_days += 1
         ev_soc_end = _f("soc_end_kwh")
         rows.append(
             {
@@ -566,10 +649,12 @@ def savings_reconciliation(
                 "terms": {
                     "ledger_soc_adjust_eur": soc_adjust,
                     "load_basis_offset_eur": offset,
+                    "baseline_soc_value_eur": baseline_soc_value,
                 },
                 "explained_eur": explained,
                 "unexplained_eur": unexplained,
                 "components": _components(ld, fd),
+                "bridge": bridge,
             }
         )
     ledger_headline = ledger_headline or {}
@@ -639,6 +724,9 @@ def savings_reconciliation(
         "common_total_difference_eur": total_ledger - total_eval if counted else None,
         "common_total_explained_eur": total_explained if explained_days else None,
         "common_total_unexplained_eur": (total_unexplained if explained_days else None),
+        "common_total_cash_to_ledger_remainder_eur": (
+            total_bridge_remainder if bridge_days else None
+        ),
         "ledger_headline": _headline(
             ledger_headline.get("value"),
             ledger_headline.get("days"),

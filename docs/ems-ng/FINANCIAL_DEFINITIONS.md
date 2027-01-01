@@ -228,7 +228,8 @@ with an EMS command contribute nothing. It is information only: already inside t
 `battery_standby_eur` is `None` when any contributing quarter has no price; old rows decode both
 as `None`.
 Clamp: `battery_standby_kwh` is never negative. A negative net is clamped to `0.0` (EUR with it)
-and the raw net is kept in `battery_standby_negative_net_kwh`. A command-free quarter without
+and the raw net is kept in `battery_standby_negative_net_kwh`, its raw EUR (each quarter at its own
+price, negative = sell-side, `None` when a price is missing) in `battery_standby_negative_net_eur`. A command-free quarter without
 battery flow data (charge or discharge missing or not finite, or no figure in the flow register) is
 unknown and not in the sum: `battery_standby_unknown_quarters` counts them,
 `battery_standby_unknown_kwh` is the raw charge the register did not book (`None` when unknown),
@@ -288,6 +289,8 @@ unmeasured minutes; a partial sum is never stored as the day.
 | `ev_kwh` | sum of the day's EV quarters; `None` if any quarter is missing |
 | `boiler_kwh` | sum of the boiler role quarters (existing field) |
 | `conversion_loss_kwh` | modelled inverter conversion loss of the day |
+| `conversion_loss_gap_kwh` | information only: `conversion_loss_kwh` minus the measured `loss_dc_kwh_measured`; `None` when either is missing |
+| `efficiency_above_100` | information only: `true` when the measured DC-side loss is negative (energy out above energy in); `None` when it is missing |
 
 The six grid, load, PV and battery sums are sealed with the net-return day; a row
 sealed earlier is completed from it. Rows written before these fields decode
@@ -436,6 +439,24 @@ over the same sealed days (`saving_days_used`). A day lacking either input is li
 in `saving_days_excluded` with its reasons. `cost_without_battery_eur` (a cash level)
 is never subtracted from a return. Bridge between the two zero-lines:
 `cash_saving_eur = cost_without_battery_eur - realised cash cost + load_basis_offset_eur`.
+
+The `savings_reconciliation` diagnostics list per day the terms `ledger_soc_adjust_eur`,
+`load_basis_offset_eur` and `baseline_soc_value_eur` (`self_consumption_total_eur -
+self_consumption_realized_eur`, the value of the baseline's simulated SoC change).
+`explained_eur` is their sum, `None` when any is missing (never 0); the common totals sum
+only days with all three. `baseline_soc_value_eur` is a hypothesis for part of the
+unexplained remainder, awaiting confirmation on live data; it is not stated as the cause.
+
+Each row also carries an informational `bridge` from the cash figure to the ledger and
+evaluation savings, from stored figures only, in this order:
+`cash_minus_wear_plus_stored_eur = cash_saving_eur - wear_eur + stored_value_eur`
+(evaluation day); `cash_to_ledger_remainder_eur = ledger_saving_eur -
+cash_minus_wear_plus_stored_eur` (negative: the ledger saving is below it);
+`ledger_to_evaluation_difference_eur = ledger_saving_eur - evaluation_saving_eur`, with
+the `unexplained_eur` left after the terms above. The ledger day's own `wear_eur` and
+`soc_adjust_eur` are echoed for reading only. A missing input gives `None` (never 0) and
+`bridge.reasons` names it. `common_total_cash_to_ledger_remainder_eur` sums only days with
+every input. The baseline SoC term stays a hypothesis; the remainder is not a cause.
 
 ## Utilisation of the perfect-foresight optimum
 

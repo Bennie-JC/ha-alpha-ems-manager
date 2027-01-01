@@ -74,6 +74,9 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
         "forecast_error_trend_pv",
         "forecast_reliability",
         "battery_efficiency",
+        # No battery flow register day for today on a synthetic install.
+        "battery_grid_charged_today",
+        "battery_pv_charged_today",
         # Needs the emergency reserve, off in the synthetic installs.
         "emergency_backup_hours",
         # No EV configured.

@@ -228,3 +228,99 @@ def test_export_margin_term_value_reported():
 def test_export_margin_rejects_bad_values(bad):
     with pytest.raises(ValueError, match="export_margin_eur_kwh"):
         build_and_solve(_export_problem(bad))
+
+
+# --- per-load comfort slack in degC next to penalty_eur (record-only) --------
+
+
+def _slack_problem(*, boiler_start=None, airco_start=None, comfort=None):
+    import dataclasses
+
+    from tests.ems.test_joint_flexible_loads import N, _airco, _boiler, _problem
+
+    loads = []
+    if boiler_start is not None:
+        b = dataclasses.replace(_boiler(), start_temp_c=boiler_start)
+        if comfort is not None:
+            b = dataclasses.replace(b, t_comfort_c=comfort)
+        loads.append(b)
+    if airco_start is not None:
+        loads.append(dataclasses.replace(_airco([5.0] * N), start_temp_c=airco_start))
+    return _problem(loads, import_price=[0.30] * N, pv_kwh=[0.0] * N)
+
+
+def _breakdown(problem):
+    from custom_components.alpha_ems_manager.ems.insight.snapshot import (
+        objective_breakdown,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    plan = solve_plan(problem)
+    return plan, dict(objective_breakdown(plan, 0.95, 0.0))
+
+
+def test_boiler_slack_reported_in_degrees_per_load():
+    plan, d = _breakdown(_slack_problem(boiler_start=40.7))
+    tot, peak, steps, first = plan.breakdown.slack_c_by_load["boiler"]
+    assert d["slack_boiler_total_c"] == pytest.approx(tot) and tot > 0
+    assert d["slack_boiler_max_c"] == pytest.approx(peak)
+    assert peak <= tot
+    assert d["slack_boiler_steps"] == steps >= 1
+    assert d["slack_boiler_first_step"] == first
+    assert d["slack_penalty_units_c"] * 1000.0 == pytest.approx(
+        d["penalty_eur"], abs=1e-9
+    )
+    assert "slack_airco_total_c" not in d
+
+
+def test_comfort_columns_are_not_counted_as_slack():
+    _, d = _breakdown(_slack_problem(boiler_start=40.7, comfort=60.0))
+    # comfort columns are priced apart: the slack units still match the
+    # slack penalty alone (penalty_eur excludes the comfort cost).
+    assert d["slack_penalty_units_c"] * 1000.0 == pytest.approx(
+        d["penalty_eur"], abs=1e-9
+    )
+    assert d["slack_boiler_total_c"] == pytest.approx(d["slack_penalty_units_c"])
+
+
+def test_airco_and_boiler_give_two_key_groups():
+    _, d = _breakdown(_slack_problem(boiler_start=40.7, airco_start=30.0))
+    assert "slack_boiler_total_c" in d and "slack_airco_total_c" in d
+    assert d["slack_penalty_units_c"] == pytest.approx(
+        d["slack_boiler_total_c"] + d["slack_airco_total_c"]
+    )
+
+
+def test_no_slack_has_no_keys_and_zero_units():
+    _, d = _breakdown(_slack_problem(boiler_start=55.0))
+    assert d["slack_penalty_units_c"] == 0.0
+    assert not [k for k in d if k.startswith("slack_") and k != "slack_penalty_units_c"]
+
+
+def test_report_renders_slack_keys_as_numbers():
+    from custom_components.alpha_ems_manager.ems.insight.report import _detail
+    from custom_components.alpha_ems_manager.ems.insight.snapshot import (
+        objective_breakdown,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    plan = solve_plan(_slack_problem(boiler_start=40.7))
+    out = _detail(objective_breakdown(plan, 0.95, 0.0))
+    for k in ("total_c", "max_c", "steps", "first_step"):
+        assert isinstance(out[f"slack_boiler_{k}"], (int, float))
+    assert isinstance(out["slack_penalty_units_c"], float)
+
+
+def test_night_plan_unchanged_by_slack_reporting(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.optimizer import model as m
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    problem = _slack_problem(boiler_start=40.7, airco_start=30.0)
+    with_rec = solve_plan(problem)
+    monkeypatch.setattr(m, "_slack_by_load", lambda *a, **k: {})
+    without = solve_plan(problem)
+    assert with_rec.breakdown.slack_c_by_load and not without.breakdown.slack_c_by_load
+    for f in ("charge_ac_kwh", "discharge_ac_kwh", "soc_kwh"):
+        assert np.allclose(getattr(with_rec, f, []), getattr(without, f, []))
+    assert with_rec.breakdown.total_eur == without.breakdown.total_eur
+    assert with_rec.breakdown.penalty_eur == without.breakdown.penalty_eur

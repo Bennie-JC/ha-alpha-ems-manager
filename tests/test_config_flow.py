@@ -65,6 +65,7 @@ from .conftest import (
     set_sensor,
 )
 from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
+from .tariff_clock import pinned_2026_clock  # noqa: F401
 
 # An alternative grid meter, to prove HomeWizard is not special-cased.
 DSMR_GRID = "sensor.dsmr_power_delivered"
@@ -277,12 +278,9 @@ async def test_a_complete_detection_skips_the_missing_step(
         set_profile_provider(None)
 
 
-async def test_the_wizard_confirms_supplier_terms_once(
-    hass: HomeAssistant, freezer
-) -> None:
+@pytest.mark.usefixtures("pinned_2026_clock")
+async def test_the_wizard_confirms_supplier_terms_once(hass: HomeAssistant) -> None:
     """The terms step lists the four terms; confirming stores the options keys."""
-    # Fixed clock: the bundled 2027 terms are confirmed, the 2026 ones are not.
-    freezer.move_to("2026-12-15 12:00:00+00:00")
     from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
     from custom_components.alpha_ems_manager.setup_profile import (
         InstallationProfile as WizardProfile,
@@ -3117,6 +3115,34 @@ async def test_options_advanced_grid_margin_single_count_serialises_and_submits(
 
 @pytest.mark.parametrize(
     "stored",
+    [{}, {"pv_charge_surplus_only": None}, {"pv_charge_surplus_only": True}],
+)
+async def test_options_advanced_pv_charge_surplus_only_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "pv_charge_surplus_only")
+    expected = stored.get("pv_charge_surplus_only") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["pv_charge_surplus_only"] is expected
+
+
+@pytest.mark.parametrize(
+    "stored",
     [{}, {"financial_hold_hysteresis": False}],
 )
 async def test_options_advanced_financial_hold_hysteresis_serialises_and_submits(
@@ -3247,6 +3273,49 @@ async def test_options_advanced_reserve_slot_serialises_and_submits(
         result["flow_id"], {"reserve_slot_requires_grid_charge": not expected}
     )
     assert setup_integration.options["reserve_slot_requires_grid_charge"] is (
+        not expected
+    )
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"release_last_slot_without_night_charge": None},
+        {"release_last_slot_without_night_charge": True},
+    ],
+)
+async def test_options_advanced_release_last_slot_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(
+        f for f in fields if f["name"] == "release_last_slot_without_night_charge"
+    )
+    expected = stored.get("release_last_slot_without_night_charge") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert (
+        setup_integration.options["release_last_slot_without_night_charge"] is expected
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"release_last_slot_without_night_charge": not expected}
+    )
+    assert setup_integration.options["release_last_slot_without_night_charge"] is (
         not expected
     )
 

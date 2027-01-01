@@ -478,6 +478,71 @@ async def test_shadow_nothing_to_do_is_one_solve() -> None:  # AC-3
     assert record["energy_with"] is None
 
 
+def _fake_plan(objective, penalty=None, with_breakdown=True):
+    plan = SimpleNamespace(objective_eur=objective, steps=[])
+    if with_breakdown:
+        plan.breakdown = SimpleNamespace(penalty_eur=penalty)
+    return plan
+
+
+def _fake_shadow(second, without=3007.42, with_cost=3005.00):
+    return SimpleNamespace(
+        second_plan=second,
+        cost_without=without,
+        cost_with=with_cost,
+        solves=2 if second is not None else 1,
+        forbidden_hold_quarters=1,
+    )
+
+
+def test_shadow_record_excludes_the_slack_penalty() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(3007.42, 3000.0)
+    second = _fake_plan(3005.00, 2999.0)
+    record = ems_runner._lp_shadow_record(_fake_shadow(second), base)
+    assert record["cost_without"] == 3007.42 and record["cost_with"] == 3005.00
+    assert record["penalty_without"] == 3000.0 and record["penalty_with"] == 2999.0
+    assert record["cost_without_excl_penalty"] == pytest.approx(7.42, abs=1e-9)
+    assert record["cost_with_excl_penalty"] == pytest.approx(6.0, abs=1e-9)
+    assert record["cost_difference_excl_penalty"] == pytest.approx(-1.42, abs=1e-9)
+
+
+def test_shadow_record_without_second_plan_has_no_with_figures() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(3007.42, 3000.0)
+    record = ems_runner._lp_shadow_record(_fake_shadow(None, with_cost=None), base)
+    assert record["cost_without_excl_penalty"] == pytest.approx(7.42, abs=1e-9)
+    assert record["cost_with_excl_penalty"] is None
+    assert record["cost_difference_excl_penalty"] is None
+    assert record["penalty_with"] is None
+
+
+@pytest.mark.parametrize("bad", [None, float("nan"), float("inf"), "x", True], ids=str)
+def test_shadow_record_unusable_penalty_gives_none(bad) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(10.0, bad)
+    second = _fake_plan(9.0, 1.0)
+    record = ems_runner._lp_shadow_record(_fake_shadow(second, 10.0, 9.0), base)
+    assert record["penalty_without"] is None
+    assert record["cost_without_excl_penalty"] is None
+    assert record["cost_difference_excl_penalty"] is None
+    assert record["cost_without"] == 10.0
+    assert record["cost_with_excl_penalty"] == pytest.approx(8.0, abs=1e-9)
+
+
+def test_shadow_record_plan_without_breakdown_does_not_raise() -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    base = _fake_plan(10.0, with_breakdown=False)
+    second = _fake_plan(9.0, with_breakdown=False)
+    record = ems_runner._lp_shadow_record(_fake_shadow(second, 10.0, 9.0), base)
+    assert record["penalty_without"] is None and record["penalty_with"] is None
+    assert record["cost_with_excl_penalty"] is None
+
+
 async def test_shadow_failed_check_of_the_baseline_is_unknown() -> None:
     from custom_components.alpha_ems_manager import ems_runner
 
