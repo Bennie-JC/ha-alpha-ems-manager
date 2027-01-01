@@ -336,10 +336,10 @@ def test_excluded_fields_present_on_early_return_paths(sensor, window):
 
 
 def test_runtime_excludes_day_without_net_cost_and_stays_ok(monkeypatch):
+    import custom_components.alpha_ems_manager.sensor_provider as sp
     from custom_components.alpha_ems_manager.ems.insight import (
         self_consumption_saving as scs,
     )
-    import custom_components.alpha_ems_manager.sensor_provider as sp
 
     seen = {}
     orig = scs.reconcile_savings
