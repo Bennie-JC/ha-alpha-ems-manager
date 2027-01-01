@@ -39,8 +39,16 @@ _QUARTER_NUM_KEYS = (
     "grid_authorised_kwh",
     "grid_export_target_kwh",
 )
-_PLAN_ROW_STR_KEYS = ("start", "action")
-_PLAN_ROW_NUM_KEYS = ("battery_kw", "import_price", "export_price")
+_PLAN_ROW_STR_KEYS = ("start", "action", "clamp_reason")
+_PLAN_ROW_NUM_KEYS = (
+    "battery_kw",
+    "import_price",
+    "export_price",
+    "battery_kwh_unclamped",
+)
+# Evidence only (#5536): kept out of the digest, so a plan that did not change
+# is not recorded as a new publication.
+_DIGEST_EXCLUDED_ROW_KEYS = frozenset({"clamp_reason", "battery_kwh_unclamped"})
 
 
 def _clean(value: Any) -> Any:
@@ -103,7 +111,37 @@ def _plan_rows(plan_rows: Any) -> list[dict[str, Any]]:
     ]
 
 
+def _sum_flows(values: Any) -> dict[str, float]:
+    """Charge and discharge kWh (positive/negative entries) of numeric values."""
+    charge = discharge = 0.0
+    for value in values:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if value > 0:
+                charge += value
+            else:
+                discharge -= value
+    return {"charge_kwh": round(charge, 3), "discharge_kwh": round(discharge, 3)}
+
+
+def _targets_totals(targets: list[dict[str, Any]]) -> dict[str, float]:
+    return _sum_flows(
+        q.get("battery_kwh") for t in targets for q in t.get("quarters", ())
+    )
+
+
+def _rows_totals(rows: list[dict[str, Any]]) -> dict[str, float]:
+    return _sum_flows(
+        kw * _QUARTER_H
+        for kw in (r.get("battery_kw") for r in rows)
+        if isinstance(kw, (int, float)) and not isinstance(kw, bool)
+    )
+
+
 def _digest(targets: list[dict[str, Any]], rows: list[dict[str, Any]]) -> str:
+    rows = [
+        {k: v for k, v in row.items() if k not in _DIGEST_EXCLUDED_ROW_KEYS}
+        for row in rows
+    ]
     blob = json.dumps([targets, rows], sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
@@ -160,6 +198,7 @@ class PlanPublicationLog:
                     "at": _clean(now) if isinstance(now, (str, datetime)) else None,
                     "digest": digest,
                     "targets": cleaned,
+                    "totals": _targets_totals(cleaned),
                 }
             )
             self._plan_rows = rows
@@ -190,6 +229,21 @@ class PlanPublicationLog:
         except Exception:
             return
 
+    def _totals(self) -> dict[str, Any] | None:
+        """Charge/discharge kWh of the newest targets and of plan_rows (AC)."""
+        if not self._entries:
+            return None
+        targets = self._entries[-1]["totals"]
+        rows = _rows_totals(self._plan_rows)
+        return {
+            "targets": dict(targets),
+            "plan_rows": rows,
+            "difference_kwh": {
+                "charge": round(targets["charge_kwh"] - rows["charge_kwh"], 3),
+                "discharge": round(targets["discharge_kwh"] - rows["discharge_kwh"], 3),
+            },
+        }
+
     def as_dict(self) -> dict[str, Any]:
         """Return the JSON-safe log, trimmed to MAX_SERIALISED_CHARS."""
         publications = [
@@ -209,6 +263,7 @@ class PlanPublicationLog:
                 len(publications) - 1 if publications else None
             ),
             "plan_rows_digest": self._plan_rows_digest,
+            "totals": self._totals(),
             "window_plans": [
                 {**w, "quarters_kwh": list(w["quarters_kwh"])}
                 for w in self._window_plans
@@ -224,6 +279,13 @@ class PlanPublicationLog:
             for target in entry["targets"]:
                 target["quarters"] = []
                 target["truncated"] = True
+        # Then the per-row evidence (clamp_reason, battery_kwh_unclamped), which
+        # is additive; the rows and the totals stay.
+        if len(json.dumps(result)) > MAX_SERIALISED_CHARS:
+            result["plan_rows"] = [
+                {k: v for k, v in r.items() if k not in _DIGEST_EXCLUDED_ROW_KEYS}
+                for r in result["plan_rows"]
+            ]
         # Window plans are small and the only record of earlier windows: they
         # go last, oldest first, and only if quarter detail did not suffice.
         while result["window_plans"] and len(json.dumps(result)) > MAX_SERIALISED_CHARS:
