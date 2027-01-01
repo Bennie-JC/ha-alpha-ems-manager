@@ -2414,10 +2414,13 @@ def test_write_budget_shadow_block_carries_exactly_the_documented_keys() -> None
     block = _write_budget_shadow_block(coordinator)
     assert block["available"] is True
     assert block["steers_nothing"] is True
-    assert tuple(block["today"]) == WRITE_BUDGET_SHADOW_KEYS
+    assert tuple(block["today"]) == (*WRITE_BUDGET_SHADOW_KEYS, "scenarios")
     assert block["today"]["extra_value_eur"] == 0.37
     assert set(block["recent_days"]) == {"2020-01-01"}
-    assert tuple(block["recent_days"]["2020-01-01"]) == WRITE_BUDGET_SHADOW_KEYS
+    assert tuple(block["recent_days"]["2020-01-01"]) == (
+        *WRITE_BUDGET_SHADOW_KEYS,
+        "scenarios",
+    )
     assert block["options"] == {
         "financial_raise_min_benefit_floor": True,
         "release_last_slot_without_night_charge": False,

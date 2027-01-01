@@ -19,6 +19,11 @@ from typing import Any
 OUTCOME_FINANCIAL_WRITE = "financial_write"
 REASON_LAST_SLOT_RESERVED = "hold_last_slot_reserved"
 
+# Fixed what-if daily budget (D-0607). Deliberately independent of the live
+# ``FINANCIAL_MAX_WRITES_PER_DAY``: it must not follow later changes of it.
+SCENARIO_DAILY_BUDGET = 16
+SCENARIO_LIMIT_16 = "limit_16"
+
 
 def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -156,3 +161,26 @@ def _evaluate(
     else:
         result["extra_value_eur"] = round(gained - lost, 2) + 0.0
     return result
+
+
+def evaluate_write_budget_scenarios(
+    records: Any,
+    financial_spent: Any,
+    restore_reserved: Any,
+    min_benefit_eur: Any,
+    **kwargs: Any,
+) -> dict[str, dict[str, Any]]:
+    """Return the fixed scenarios, same figure names as the live evaluation.
+
+    Never raises; a malformed input leaves the scenario at its empty result.
+    """
+    return {
+        SCENARIO_LIMIT_16: evaluate_write_budget_shadow(
+            records,
+            financial_spent,
+            SCENARIO_DAILY_BUDGET,
+            restore_reserved,
+            min_benefit_eur,
+            **kwargs,
+        )
+    }

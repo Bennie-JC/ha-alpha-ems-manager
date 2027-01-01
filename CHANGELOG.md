@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Write-budget shadow: the `write_budget_shadow` day figures gain `scenarios.limit_16`, the same six figures at a fixed daily budget of 16 writes (`SCENARIO_DAILY_BUDGET`), independent of the live `FINANCIAL_MAX_WRITES_PER_DAY` (diagnostics only, steers nothing; #5657).
 - Backup reserve: a lifetime write counter for register 0x0850 (persisted in a per-entry store) with a 30-day average. One WARNING is logged when the total exceeds 6000 or the 30-day average exceeds 20 writes per day; no notification. Diagnostics `backup_reserve` carries `lifetime_writes_total`, `writes_per_day_30d` and `lifetime_warning` (#5656).
 
 ### Changed

@@ -60,5 +60,5 @@ async def test_block_built_or_not_gives_same_reserve_writes(env) -> None:
     assert block["steers_nothing"] is True
     assert block["today"] is not None or block["recent_days"]
     shown = block["today"] or next(iter(block["recent_days"].values()))
-    assert tuple(shown) == WRITE_BUDGET_SHADOW_KEYS
+    assert tuple(shown) == (*WRITE_BUDGET_SHADOW_KEYS, "scenarios")
     assert list(env.writes[: len(without)]) == without

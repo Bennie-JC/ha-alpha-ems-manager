@@ -79,7 +79,7 @@ async def test_replay_shows_the_shadow_figures_in_diagnostics(env) -> None:
     block = _write_budget_shadow_block(env.coord)
     assert block["available"] is True and block["steers_nothing"] is True
     today = block["today"]
-    assert tuple(today) == WRITE_BUDGET_SHADOW_KEYS
+    assert tuple(today) == (*WRITE_BUDGET_SHADOW_KEYS, "scenarios")
     # AC-1
     assert today["extra_financial_writes"] == 1
     assert today["within_budget"] is True
@@ -89,6 +89,29 @@ async def test_replay_shows_the_shadow_figures_in_diagnostics(env) -> None:
     assert today["reserve_or_floor_violations"] == 0
     assert today["hold_discharge_violations"] == 0
     assert today["night_charge_or_emergency_conflicts"] == 0
+    # The live figure (limit 16 after D-0607) equals the fixed scenario here.
+    scenario = today["scenarios"]["limit_16"]
+    assert tuple(scenario) == WRITE_BUDGET_SHADOW_KEYS
+    assert scenario["extra_financial_writes"] == 1
+    assert scenario == {k: today[k] for k in WRITE_BUDGET_SHADOW_KEYS}
+
+
+async def test_replay_refused_hold_in_the_last_plan_slot(env, default_budget) -> None:
+    """AC-2: 14 written + the refused hold = 15 of 15 plan slots.
+
+    The restore slot stays reserved. Both figures are expected to be 1: the
+    live figure (live limit 16 after D-0607) and the fixed ``limit_16``
+    scenario, which are equal for this fixture.
+    """
+    env.coord.write_budget_shadow_store = SimpleNamespace(
+        days={}, schedule_save=lambda: None
+    )
+    _note(env.coord, _writer(spent=14), START, 0.0, "refused", REFUSED, 1.2)
+    today = _write_budget_shadow_block(env.coord)["today"]
+    assert today["extra_financial_writes"] == 1  # live figure
+    assert today["scenarios"]["limit_16"]["extra_financial_writes"] == 1  # scenario
+    assert today["within_budget"] is True
+    assert today["scenarios"]["limit_16"]["within_budget"] is True
 
 
 async def test_replay_over_budget_is_caught(env) -> None:
@@ -142,9 +165,16 @@ async def test_live_writes_and_skip_reasons_equal_run_without_shadow(
     assert REFUSED in present[0][1]  # the refusal really happened
 
 
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
 @pytest.fixture(autouse=True)
 def _small_budget(monkeypatch, request) -> None:
     """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
     from tests.legacy_write_budget import pin_legacy_budget
 
     pin_legacy_budget(monkeypatch, request.module.__name__)
