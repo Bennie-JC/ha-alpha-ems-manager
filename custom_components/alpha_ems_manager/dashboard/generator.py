@@ -420,6 +420,73 @@ def _savings_basis_card(
     }
 
 
+#: Battery return and wear card codes with a short localised reason
+#: (``bw_reason_<code>`` titles); any other code uses the generic fallback.
+_BATTERY_WEAR_REASON_CODES: tuple[str, ...] = (
+    "no_day_data",
+    "no_usable_capacity",
+    "no_ledger_yet",
+    "no_investment_configured",
+    "no_finalised_days",
+    "no_finalised_days_in_accounting_period",
+    "battery_investment_not_configured",
+)
+
+#: Battery return and wear rows: sensor key, label key, unit key (``None`` for %),
+#: decimals.
+_BATTERY_WEAR_ROWS: tuple[tuple[str, str, str | None, int], ...] = (
+    (const.SENSOR_BATTERY_ROI, "bw_recovered", None, 1),
+    (const.SENSOR_BATTERY_THROUGHPUT, "bw_throughput", "bw_unit_kwh", 3),
+    (const.SENSOR_NG_EQUIVALENT_CYCLES_TODAY, "bw_cycles", "bw_unit_cycles", 3),
+)
+
+#: One row: value with unit, else a dash and the short reason (a real 0 is a value).
+_BATTERY_WEAR_ROW = (
+    "{% set rt = {@REASON_MAP@} -%}"
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "@DASH@ {{ rt.get(state_attr('@E@', 'unavailable_reason')) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ @NUMBER@ }} @UNIT@{%- endif %}"
+)
+
+
+def _battery_wear_card(
+    e: Callable[[str], str | None], t: TitleLookup
+) -> dict[str, Any] | None:
+    """Markdown card: battery recovered share, throughput and cycles today."""
+    lang = t("number_locale")
+    reason_map = ", ".join(
+        f"'{c}': '{t('bw_reason_' + c)}'" for c in _BATTERY_WEAR_REASON_CODES
+    )
+    rows = []
+    for key, label, unit, decimals in _BATTERY_WEAR_ROWS:
+        if (entity := e(key)) is None:
+            continue
+        rows.append(
+            _fill(
+                _BATTERY_WEAR_ROW,
+                {
+                    "E": entity,
+                    "LABEL": t(label),
+                    "DASH": _DASH,
+                    "REASON_MAP": reason_map,
+                    "NO_REASON": t("bw_no_reason"),
+                    "NUMBER": _number_expr(
+                        f"states('{entity}') | float(0)", decimals, lang
+                    ),
+                    "UNIT": "%" if unit is None else t(unit),
+                },
+            )
+        )
+    if not rows:
+        return None
+    return {
+        "type": "markdown",
+        "title": t("card_battery_return_wear"),
+        "content": "\n\n".join(rows),
+    }
+
+
 #: Payback rows: sensor key, label key and the profile flag the device needs
 #: (``None`` for the total).
 _PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
@@ -1984,16 +2051,8 @@ def build_dashboard(
         financial.append(_comparison_card(six_entity, t))
     if profile.has_battery:
         financial.append(_savings_basis_card(e, t))
-        financial.append(
-            _entities(
-                keys(
-                    const.SENSOR_BATTERY_ROI,
-                    const.SENSOR_BATTERY_THROUGHPUT,
-                    const.SENSOR_NG_EQUIVALENT_CYCLES_TODAY,
-                ),
-                t("card_battery_return_wear"),
-            )
-        )
+        if (wear_card := _battery_wear_card(e, t)) is not None:
+            financial.append(wear_card)
     views.append(("financial", t("view_financial"), "mdi:cash", financial))
 
     safety = []

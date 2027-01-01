@@ -2304,12 +2304,50 @@ views:
         }}, {{ d }} days){%- endif %}'
   - type: grid
     cards:
-    - type: entities
+    - type: markdown
       title: Battery return and wear
-      entities:
-      - sensor.alpha_ems_battery_return
-      - sensor.alpha_ems_battery_throughput
-      - sensor.alpha_ems_equivalent_cycles_today
+      content: '{% set rt = {''no_day_data'': ''no data for today yet'', ''no_usable_capacity'':
+        ''no usable battery capacity known'', ''no_ledger_yet'': ''no ledger available
+        yet'', ''no_investment_configured'': ''no investment amount set'', ''no_finalised_days'':
+        ''no finalised days yet'', ''no_finalised_days_in_accounting_period'': ''no
+        finalised days in this accounting period yet'', ''battery_investment_not_configured'':
+        ''no battery investment set''} -%}**Recovered:** {% if states(''sensor.alpha_ems_battery_return'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}– {{ rt.get(state_attr(''sensor.alpha_ems_battery_return'',
+        ''unavailable_reason'')) | default(''no reason reported'', true) }}{%- else
+        -%}{{ (''{:.1f}''.format(states(''sensor.alpha_ems_battery_return'') | float(0))
+        if (states(''sensor.alpha_ems_battery_return'') | float(0) is number and states(''sensor.alpha_ems_battery_return'')
+        | float(0) is not boolean) else states(''sensor.alpha_ems_battery_return'')
+        | float(0)) }} %{%- endif %}
+
+
+        {% set rt = {''no_day_data'': ''no data for today yet'', ''no_usable_capacity'':
+        ''no usable battery capacity known'', ''no_ledger_yet'': ''no ledger available
+        yet'', ''no_investment_configured'': ''no investment amount set'', ''no_finalised_days'':
+        ''no finalised days yet'', ''no_finalised_days_in_accounting_period'': ''no
+        finalised days in this accounting period yet'', ''battery_investment_not_configured'':
+        ''no battery investment set''} -%}**Throughput today:** {% if states(''sensor.alpha_ems_battery_throughput'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}– {{ rt.get(state_attr(''sensor.alpha_ems_battery_throughput'',
+        ''unavailable_reason'')) | default(''no reason reported'', true) }}{%- else
+        -%}{{ (''{:.3f}''.format(states(''sensor.alpha_ems_battery_throughput'') |
+        float(0)) if (states(''sensor.alpha_ems_battery_throughput'') | float(0) is
+        number and states(''sensor.alpha_ems_battery_throughput'') | float(0) is not
+        boolean) else states(''sensor.alpha_ems_battery_throughput'') | float(0))
+        }} kWh{%- endif %}
+
+
+        {% set rt = {''no_day_data'': ''no data for today yet'', ''no_usable_capacity'':
+        ''no usable battery capacity known'', ''no_ledger_yet'': ''no ledger available
+        yet'', ''no_investment_configured'': ''no investment amount set'', ''no_finalised_days'':
+        ''no finalised days yet'', ''no_finalised_days_in_accounting_period'': ''no
+        finalised days in this accounting period yet'', ''battery_investment_not_configured'':
+        ''no battery investment set''} -%}**Cycles today:** {% if states(''sensor.alpha_ems_equivalent_cycles_today'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}– {{ rt.get(state_attr(''sensor.alpha_ems_equivalent_cycles_today'',
+        ''unavailable_reason'')) | default(''no reason reported'', true) }}{%- else
+        -%}{{ (''{:.3f}''.format(states(''sensor.alpha_ems_equivalent_cycles_today'')
+        | float(0)) if (states(''sensor.alpha_ems_equivalent_cycles_today'') | float(0)
+        is number and states(''sensor.alpha_ems_equivalent_cycles_today'') | float(0)
+        is not boolean) else states(''sensor.alpha_ems_equivalent_cycles_today'')
+        | float(0)) }} cycles{%- endif %}'
 - type: sections
   title: Reserve and outages
   path: reserve

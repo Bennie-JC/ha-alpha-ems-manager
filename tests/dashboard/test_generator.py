@@ -62,7 +62,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5543: six figures as one two-column table per period.
 #: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
 #: Updated for #5545: day/month net-return cards, year statistic card.
-FULL_HASH = "3ab7a6a4f5210246d399018dd79f73b64e7537e2e425108826ad56d8d06ee006"
+#: Updated for #5546: battery return and wear as a Dutch markdown card.
+FULL_HASH = "bc3b6193695026f12f12badd389513b97008db479b3f2a338e34b9965952fafa"
 
 
 class _Entry:
@@ -1329,3 +1330,82 @@ def test_payback_row_renders_the_shadow_state_as_the_reason_text():
         {boiler: {"unavailable_reason": "no_realised_source"}},
     )
     assert TITLES["en"]["payback_reason_no_realised_source"] in unknown
+
+
+ROI = "sensor.reg_battery_roi"
+THROUGHPUT = "sensor.reg_battery_throughput"
+CYCLES = "sensor.reg_ng_equivalent_cycles_today"
+
+
+def _wear_card(language="nl", profile=FULL):
+    from custom_components.alpha_ems_manager.dashboard.titles import TITLES
+
+    config = build_dashboard(
+        profile, registry_resolver(_all_present(profile), ENTRY_ID), language
+    )
+    title = TITLES[language]["card_battery_return_wear"]
+    return next(
+        (c for c in _view_cards(config, "financial") if c.get("title") == title),
+        None,
+    )
+
+
+def test_battery_return_wear_card_renders_values_nl_and_en():
+    states = {ROI: "12.34", THROUGHPUT: "1.2345", CYCLES: "0.1234"}
+    nl = _wear_card("nl")
+    assert nl["type"] == "markdown"
+    assert "sensor." not in _render(nl["content"], states, {})
+    text = _render(nl["content"], states, {})
+    assert "**Terugverdiend:** 12,3 %" in text
+    assert "**Doorvoer vandaag:** 1,234 kWh" in text
+    assert "**Cycli vandaag:** 0,123 cycli" in text
+    text = _render(_wear_card("en")["content"], states, {})
+    assert "**Recovered:** 12.3 %" in text
+    assert "**Throughput today:** 1.234 kWh" in text
+    assert "**Cycles today:** 0.123 cycles" in text
+
+
+def test_battery_return_wear_card_real_zero():
+    states = {ROI: "0", THROUGHPUT: "0.0", CYCLES: "0"}
+    text = _render(_wear_card("nl")["content"], states, {})
+    assert "**Doorvoer vandaag:** 0,000 kWh" in text
+    assert "**Cycli vandaag:** 0,000 cycli" in text
+    assert "\u2013" not in text
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("no_day_data", "nog geen gegevens van vandaag"),
+        ("no_usable_capacity", "geen bruikbare batterijcapaciteit bekend"),
+        ("no_ledger_yet", "nog geen dagboek beschikbaar"),
+        ("no_investment_configured", "geen investeringsbedrag ingesteld"),
+        ("no_finalised_days", "nog geen afgesloten dagen"),
+        (
+            "no_finalised_days_in_accounting_period",
+            "nog geen afgesloten dagen in deze boekperiode",
+        ),
+        ("battery_investment_not_configured", "geen batterij-investering ingesteld"),
+    ],
+)
+@pytest.mark.parametrize("state", ["unknown", "unavailable"])
+def test_battery_return_wear_card_unknown_with_reason(code, expected, state):
+    states = {ROI: state, THROUGHPUT: state, CYCLES: state}
+    attrs = {e: {"unavailable_reason": code} for e in states}
+    text = _render(_wear_card("nl")["content"], states, attrs)
+    assert text.count(f"\u2013 {expected}") == 3
+    assert "unknown" not in text and "0,000" not in text
+
+
+def test_battery_return_wear_card_unknown_without_reason():
+    text = _render(_wear_card("nl")["content"], {}, {})
+    assert text.count("\u2013 geen reden gemeld") == 3
+    attrs = {
+        e: {"unavailable_reason": "brand_new_code"} for e in (ROI, THROUGHPUT, CYCLES)
+    }
+    text = _render(_wear_card("nl")["content"], {}, attrs)
+    assert text.count("\u2013 geen reden gemeld") == 3
+
+
+def test_battery_return_wear_card_absent_without_battery():
+    assert _wear_card("nl", InstallationProfile(has_battery=False)) is None
