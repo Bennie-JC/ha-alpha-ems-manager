@@ -784,7 +784,11 @@ def _load_coord(view, *, source="lp"):
     coord.ev_configured = False
     coord.data = {
         "today_baseline": SimpleNamespace(
-            available=True, source_days=5, day_type="weekday", interval_count=96
+            available=True,
+            total_kwh=12.0,
+            source_days=5,
+            day_type="weekday",
+            interval_count=96,
         )
     }
     return coord

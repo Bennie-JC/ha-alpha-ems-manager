@@ -153,7 +153,11 @@ def _lp_coordinator():
     coord.confidence = None
     coord.ev_configured = False
     coord.data["today_baseline"] = SimpleNamespace(
-        available=True, source_days=5, day_type="weekday", interval_count=96
+        available=True,
+        total_kwh=12.0,
+        source_days=5,
+        day_type="weekday",
+        interval_count=96,
     )
     sealed = [_sealed_day(NOW.date() - timedelta(days=d), 1.0) for d in (3, 2, 1)]
     roi = _roi_coord("ems_lp", sealed, view=view, dp_total=DP_KWH)

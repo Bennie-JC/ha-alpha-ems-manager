@@ -259,7 +259,7 @@ def _boiler_coord(options):
     coord.hass.services = MagicMock()
     coord.hass.async_add_executor_job = _exec
     coord.ems_shadow.recognition_ok = True
-    coord.legionella_tracker = SimpleNamespace(last_cycle=None)
+    coord.legionella_tracker = SimpleNamespace(last_cycle=None, run_open=False)
     assert TANK
     return coord
 
