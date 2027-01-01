@@ -762,18 +762,19 @@ views:
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''cash_result_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_today'', ''incomplete_minutes'')
-        %}Cash result: {{ (''– no measured figures yet'' if (v == 0 and m is number
-        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
-        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
-        is number and v is not boolean) else ''–'' }}
+        %}Measured cash flows: {{ (''– no measured figures yet'' if (v == 0 and m
+        is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~
+        ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v) ~
+        '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}
 
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''soc_revaluation_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_today'', ''incomplete_minutes'')
-        %}Stored value: {{ (''– no measured figures yet'' if (v == 0 and m is number
-        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
-        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
-        is number and v is not boolean) else ''–'' }}
+        %}Value of the battery charge: {{ (''– no measured figures yet'' if (v ==
+        0 and m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~
+        ''€ '' ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean)
+        else v) ~ '' (provisional)'') if (v is number and v is not boolean) else ''–''
+        }}
 
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''net_incl_stored_value_eur'')
@@ -793,18 +794,19 @@ views:
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_this_month'', ''cash_result_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_month'', ''incomplete_minutes'')
-        %}Cash result: {{ (''– no measured figures yet'' if (v == 0 and m is number
-        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
-        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
-        is number and v is not boolean) else ''–'' }}
+        %}Measured cash flows: {{ (''– no measured figures yet'' if (v == 0 and m
+        is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~
+        ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v) ~
+        '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}
 
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_this_month'', ''soc_revaluation_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_month'', ''incomplete_minutes'')
-        %}Stored value: {{ (''– no measured figures yet'' if (v == 0 and m is number
-        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
-        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
-        is number and v is not boolean) else ''–'' }}
+        %}Value of the battery charge: {{ (''– no measured figures yet'' if (v ==
+        0 and m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~
+        ''€ '' ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean)
+        else v) ~ '' (provisional)'') if (v is number and v is not boolean) else ''–''
+        }}
 
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_this_month'', ''net_incl_stored_value_eur'')
@@ -821,18 +823,19 @@ views:
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''cash_result_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
-        %}Cash result: {{ (''– no measured figures yet'' if (v == 0 and m is number
-        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
-        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
-        is number and v is not boolean) else ''–'' }}
+        %}Measured cash flows: {{ (''– no measured figures yet'' if (v == 0 and m
+        is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~
+        ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v) ~
+        '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}
 
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''soc_revaluation_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
-        %}Stored value: {{ (''– no measured figures yet'' if (v == 0 and m is number
-        and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs))
-        if (v is number and v is not boolean) else v) ~ '' (provisional)'') if (v
-        is number and v is not boolean) else ''–'' }}
+        %}Value of the battery charge: {{ (''– no measured figures yet'' if (v ==
+        0 and m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~
+        ''€ '' ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean)
+        else v) ~ '' (provisional)'') if (v is number and v is not boolean) else ''–''
+        }}
 
 
         {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''net_incl_stored_value_eur'')
@@ -952,13 +955,13 @@ views:
 
         {% set cd = state_attr(''sensor.alpha_ems_payback_solar_panels'', ''complete_days'')
         -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_solar_panels'',
-        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''measurement
-        gap (e.g. restart)'', ''before_first_refresh'': ''before the first refresh'',
-        ''unpriced_quarter'': ''quarter without a price'', ''unattributed'': ''cause
-        unknown''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab -%}{% set
-        n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{% if
-        n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{% endfor
-        -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''no
+        measurement for a while (e.g. restart)'', ''before_first_refresh'': ''before
+        the first refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        ''reason not known''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab
+        -%}{% set n = det | selectattr(''reason'', ''equalto'', r) | list | length
+        -%}{% if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif
+        -%}{% endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
         ''needed_days'') }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts
         | join('', '') }}){% endif %}{%- endif %}
 
@@ -1025,15 +1028,15 @@ views:
 
         {% set cd = state_attr(''sensor.alpha_ems_payback_battery'', ''complete_days'')
         -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_battery'',
-        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''measurement
-        gap (e.g. restart)'', ''before_first_refresh'': ''before the first refresh'',
-        ''unpriced_quarter'': ''quarter without a price'', ''unattributed'': ''cause
-        unknown''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab -%}{% set
-        n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{% if
-        n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{% endfor
-        -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_battery'', ''needed_days'')
-        }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts | join('',
-        '') }}){% endif %}{%- endif %}
+        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''no
+        measurement for a while (e.g. restart)'', ''before_first_refresh'': ''before
+        the first refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        ''reason not known''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab
+        -%}{% set n = det | selectattr(''reason'', ''equalto'', r) | list | length
+        -%}{% if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif
+        -%}{% endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''needed_days'') }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts
+        | join('', '') }}){% endif %}{%- endif %}
 
 
         **Forecast**
@@ -1098,15 +1101,15 @@ views:
 
         {% set cd = state_attr(''sensor.alpha_ems_payback_boiler'', ''complete_days'')
         -%}{% if cd is not none -%}{% set det = state_attr(''sensor.alpha_ems_payback_boiler'',
-        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''measurement
-        gap (e.g. restart)'', ''before_first_refresh'': ''before the first refresh'',
-        ''unpriced_quarter'': ''quarter without a price'', ''unattributed'': ''cause
-        unknown''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab -%}{% set
-        n = det | selectattr(''reason'', ''equalto'', r) | list | length -%}{% if
-        n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif -%}{% endfor
-        -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_boiler'', ''needed_days'')
-        }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts | join('',
-        '') }}){% endif %}{%- endif %}
+        ''incomplete_day_details'') or [] -%}{% set lab = {''measurement_gap'': ''no
+        measurement for a while (e.g. restart)'', ''before_first_refresh'': ''before
+        the first refresh'', ''unpriced_quarter'': ''quarter without a price'', ''unattributed'':
+        ''reason not known''} -%}{% set ns = namespace(parts=[]) -%}{% for r in lab
+        -%}{% set n = det | selectattr(''reason'', ''equalto'', r) | list | length
+        -%}{% if n %}{% set ns.parts = ns.parts + [n ~ '' x '' ~ lab[r]] %}{% endif
+        -%}{% endfor -%}- {{ cd }} of {{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''needed_days'') }} days with at least 95% coverage{% if ns.parts %} ({{ ns.parts
+        | join('', '') }}){% endif %}{%- endif %}
 
 
         **Forecast**
@@ -1680,7 +1683,8 @@ views:
 
 
         _Last month, last year and since start show the value of one regime, with
-        the regime in brackets; regimes are never summed._
+        the regime in brackets; those periods fall under one regime and are not added
+        together._
 
 
         **Theoretical (modelled)**
@@ -2036,7 +2040,8 @@ views:
 
 
         _Last month, last year and since start show the value of one regime, with
-        the regime in brackets; regimes are never summed._'
+        the regime in brackets; those periods fall under one regime and are not added
+        together._'
   - type: grid
     cards:
     - type: conditional

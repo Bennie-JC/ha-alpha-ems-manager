@@ -226,19 +226,19 @@ TITLES: dict[str, dict[str, str]] = {
             "geen bevestigde handelsprijs."
         ),
         "card_net_return_today": "Nettorendement vandaag",
-        "net_return_today_cash": "Kasresultaat",
-        "net_return_today_stored": "Opgeslagen waarde",
+        "net_return_today_cash": "Gemeten geldstromen",
+        "net_return_today_stored": "Waarde van de batterijlading",
         "net_return_today_total": "Totaal incl. opgeslagen waarde",
         "net_return_today_sentence": (
             "Opladen voor later is een kost vandaag, geen verlies."
         ),
         "card_net_return_month": "Nettorendement deze maand",
         "card_net_return_year": "Nettorendement dit jaar",
-        "net_return_month_cash": "Kasresultaat",
-        "net_return_month_stored": "Opgeslagen waarde",
+        "net_return_month_cash": "Gemeten geldstromen",
+        "net_return_month_stored": "Waarde van de batterijlading",
         "net_return_month_total": "Totaal incl. opgeslagen waarde",
-        "net_return_year_cash": "Kasresultaat",
-        "net_return_year_stored": "Opgeslagen waarde",
+        "net_return_year_cash": "Gemeten geldstromen",
+        "net_return_year_stored": "Waarde van de batterijlading",
         "net_return_year_total": "Totaal incl. opgeslagen waarde",
         "net_return_year_sentence": (
             "Jaartotaal van de afgesloten dagen plus de lopende dag, uit "
@@ -294,7 +294,8 @@ TITLES: dict[str, dict[str, str]] = {
         ),
         "six_regime_note": (
             "Vorige maand, vorig jaar en sinds start tonen de waarde van één "
-            "regime, met het regime tussen haakjes; regimes worden nooit opgeteld."
+            "regime, met het regime tussen haakjes; die perioden vallen onder één "
+            "regeling en worden niet samengeteld."
         ),
         "six_reason_not_sealed_yet": (
             "Vandaag: nog niet afgesloten, geen waarde geraden"
@@ -367,10 +368,10 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_no_realised_source": "Dit apparaat heeft nog geen geregistreerde bron voor gerealiseerd voordeel (bijvoorbeeld een apparaat in schaduwmodus, waar de afrekening geen besparing is), dus er is geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_complete_days": "@CD@ van @ND@ dagen met minstens 95% dekking",
-        "payback_incomplete_measurement_gap": "meetgat (bijv. herstart)",
+        "payback_incomplete_measurement_gap": "even geen meting (bijv. na herstart)",
         "payback_incomplete_before_first_refresh": "vóór de eerste meting",
         "payback_incomplete_unpriced_quarter": "kwartier zonder prijs",
-        "payback_incomplete_unattributed": "oorzaak onbekend",
+        "payback_incomplete_unattributed": "reden niet bekend",
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
         "learning_reliability": "Betrouwbaarheid voorspelling",
@@ -573,19 +574,19 @@ TITLES: dict[str, dict[str, str]] = {
             "confirmed trading price."
         ),
         "card_net_return_today": "Net return today",
-        "net_return_today_cash": "Cash result",
-        "net_return_today_stored": "Stored value",
+        "net_return_today_cash": "Measured cash flows",
+        "net_return_today_stored": "Value of the battery charge",
         "net_return_today_total": "Total incl. stored value",
         "net_return_today_sentence": (
             "Charging for later is a cost today, not a loss."
         ),
         "card_net_return_month": "Net return this month",
         "card_net_return_year": "Net return this year",
-        "net_return_month_cash": "Cash result",
-        "net_return_month_stored": "Stored value",
+        "net_return_month_cash": "Measured cash flows",
+        "net_return_month_stored": "Value of the battery charge",
         "net_return_month_total": "Total incl. stored value",
-        "net_return_year_cash": "Cash result",
-        "net_return_year_stored": "Stored value",
+        "net_return_year_cash": "Measured cash flows",
+        "net_return_year_stored": "Value of the battery charge",
         "net_return_year_total": "Total incl. stored value",
         "net_return_year_sentence": (
             "Year total of the sealed days plus the running day, from the same "
@@ -641,7 +642,8 @@ TITLES: dict[str, dict[str, str]] = {
         ),
         "six_regime_note": (
             "Last month, last year and since start show the value of one regime, "
-            "with the regime in brackets; regimes are never summed."
+            "with the regime in brackets; those periods fall under one regime and "
+            "are not added together."
         ),
         "six_reason_not_sealed_yet": "Today: not sealed yet, no value guessed",
         "six_reason_no_sealed_day": "No sealed day in this period",
@@ -711,10 +713,10 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_reason_no_realised_source": "This device has no registered realised-benefit source yet (for example a device in shadow mode, where its settlement is not a saving), so there is no payback to show.",  # noqa: E501
         "payback_reason_insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet.",  # noqa: E501
         "payback_complete_days": "@CD@ of @ND@ days with at least 95% coverage",
-        "payback_incomplete_measurement_gap": "measurement gap (e.g. restart)",
+        "payback_incomplete_measurement_gap": "no measurement for a while (e.g. restart)",
         "payback_incomplete_before_first_refresh": "before the first refresh",
         "payback_incomplete_unpriced_quarter": "quarter without a price",
-        "payback_incomplete_unattributed": "cause unknown",
+        "payback_incomplete_unattributed": "reason not known",
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
         "learning_reliability": "Forecast reliability",
