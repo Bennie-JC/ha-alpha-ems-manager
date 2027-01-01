@@ -7,10 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.123]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.123.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.123.md). Publish as a pre-release (`prerelease` true, not Latest).
+
 ### Added
 
-- Expected house load today sensor: new attributes `unadapted_baseline_total_kwh` (the truly unadapted whole-day baseline) and `adapted_forecast_total_kwh`; `baseline_forecast_total_kwh` keeps its key and value as a deprecated alias of the adapted total. Display only, no effect on planning (#5535).
+- Expected house load today sensor: new attributes `unadapted_baseline_total_kwh` (the truly unadapted whole-day baseline) and `adapted_forecast_total_kwh`; `baseline_forecast_total_kwh` keeps its key and value as a deprecated alias of the adapted total. Display only, no effect on planning (#5535, #5541).
 - Mode: off by default (option `pv_charge_surplus_only`, constant `CONF_PV_CHARGE_SURPLUS_ONLY`, advanced options). Plumbing only: the option reaches `Problem.pv_charge_surplus_only` and nothing reads it yet. Default-change list: submitting the `advanced` form now also writes `pv_charge_surplus_only` = false into the options (one more frozen default); a later change of `DEFAULT_PV_CHARGE_SURPLUS_ONLY` will not take effect on an installation that has submitted the form (#5478). [off by default]
+- Mode: off by default (option `release_last_slot_without_night_charge`, constant `CONF_RELEASE_LAST_SLOT_WITHOUT_NIGHT_CHARGE`, advanced options). Plumbing with a night-fixture comparison test (#5500), night cases with the option on (#5506), docs en+nl and a diagnostics field (#5509). [off by default]
+- Mode: off by default (option `pv_charge_surplus_only`): with it on, the model limits PV charge per quarter to the PV surplus (#5515, #5517), the display shows a plan row with only non-steerable PV charge as hold / PV surplus (#5519), docs en+nl (#5518). [off by default]
+- Boiler comfort temperature: option constant `boiler_comfort_c`, derived default and validation helper (#5469), migration 2.17 to 2.18 that adds the comfort value to existing entries (#5488), options form, preferences form, validation, translations and keymap (#5494). Plumbing for the boiler LP below.
+- Boiler planning: comfort is the target, min the floor and max the headroom, extra storage only when priced beneficial (#5499); ambient-temperature and water-temperature dependent COP (#5507); release of the upper band while a legionella run is open (#5523); draw profile per workday/weekend and season (#5520); boiler plan errors are recorded in a learned-data section (#5502) and fed back into the draw profile and heat-up rate (#5525).
+- Boiler learning: hot-water tap events from temperature drops (#5470), legionella recognition without fixed 60/61 C thresholds (#5471), no setpoint writes and no above-max alarm during a recognised legionella run (#5508), comfort setpoint level 35-60 C in `boiler_intent` (#5516).
+- Two sensors: daily grid-charged and PV-charged energy of the home storage, estimated, with coverage (#5522, pure function `battery_charge_split` #5489), docs (#5524). [shadow]
+- Dashboard (Dutch): financial view cards for net return after wear and savings, battery return and wear, efficiency and wear, missing days, and the six figures, without horizontal overflow and without raw English or entity text (#5546, #5547, #5549, #5551, #5553, #5555, #5556, #5558, #5559); today cards show "voorlopig" or a dash instead of a guessed zero (#5555). [shadow]
+- Finance: interior finance-day gaps are traced and exposed (#5554); per-day cash-to-ledger-to-evaluation savings bridge in the savings reconciliation (#5563); the finance day row keeps the raw negative standby EUR next to the kWh (#5564, pin #5560).
+- Diagnostics: `baseline_reserve_respected` in `insight.comparison` (#5557); per-source charge totals and per-row clamp reason for `plan_rows` versus published targets (#5552); quarter cost of `cash_saving_reproduction` split per net source and price estimate (#5514); comfort slack in degrees per load (#5521); `lp_shadow` cost figures without the comfort-slack penalty (#5526). [shadow]
+- Diagnostics: a concrete reason when `planned_net_cost` is missing (#5487); `window_totals.planned_sum_kwh` always flagged as not a plan (#5495); expected and missing quarters in the issued-plan state (#5498); `import_energy_check` days that are not an independent check are marked (#5501).
+- Docs: trace of the boiler input into the main plan versus the shadow joint (#5486); `trading_gain_vs_self_consumption_eur` includes the end-SoC value (#5532); resolved documentation and follow-up issues (#5490, #5491, #5503, #5504, #5505, #5533).
+- Release notes and CHANGELOG of 122 and 123 state the pre-release flag, with a guard test for suffixed versions (#5496).
+
+### Changed
+
+- Diagnostics and display only: the frozen below_reserve hold is shown instead of the LP charge row on next action, explanation and steering status (#5566). [shadow]
+- Finance period records are rebuilt after a late wear, flow or planned-cost completion of a sealed day (#5538).
+- Sensors for throughput and cycles of the home storage are unknown instead of 0 when nothing was measured (#5550).
+
+### Fixed
+
+- Diagnostics only: exact bucket sums and a null split when there is no cost (#5511); the write feasibility lost value uses the reserve floor and one shared budget (#5537). [shadow]
 
 ## [1.0.0-beta.122]
 
