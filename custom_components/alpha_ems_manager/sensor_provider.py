@@ -1295,6 +1295,8 @@ def flat_six_figures(
     ``<scope>_<figure>_days_used`` is the number of sealed days the figure
     summed, ``<scope>_days_total`` the sealed days of the scope's own regime
     block and ``lifetime_first_day`` the first sealed day with data.
+    ``<scope>_<figure>_missing_first`` and ``..._missing_last`` are the first and
+    last ISO day the figure left out (``None`` when no day is left out).
     A figure without a value gets a sibling ``<scope>_<figure>_reason`` and a
     closed ``..._reason_code`` next to it (same condition).
     ``cells`` lists one flat row per scope and figure (value, source, kind and
@@ -1329,6 +1331,10 @@ def flat_six_figures(
             attrs[f"{key}_days_used"] = (
                 figure.get("days_used") if isinstance(figure, dict) else None
             )
+            for edge in ("first", "last"):
+                attrs[f"{key}_missing_{edge}"] = (
+                    figure.get(f"missing_{edge}") if isinstance(figure, dict) else None
+                )
             if not isinstance(figure, dict):
                 attrs[key] = None
                 attrs[f"{key}_reason"] = scope_reason

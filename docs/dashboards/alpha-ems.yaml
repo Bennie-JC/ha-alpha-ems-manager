@@ -1572,7 +1572,107 @@ views:
 
 
         _{{ ''Missing input: {label}''.replace(''{label}'', names.get(c[14:], c[14:]))
-        }}_{% endif %}{% endfor %}
+        }}_{% endif %}{% endfor %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_bill_saving_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_bill_saving_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_bill_saving_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_bill_saving_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_bill_saving_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_bill_saving_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_bill_saving_eur_missing_first'')] | select(''string'') | sort |
+        first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_bill_saving_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_bill_saving_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_bill_saving_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_bill_saving_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_bill_saving_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_bill_saving_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_bill_saving_eur_missing_last'')] | select(''string'') | sort |
+        last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Bill data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to ''
+        ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_feed_in_revenue_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_feed_in_revenue_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Feed-in data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_wear_cost_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_wear_cost_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_wear_cost_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_wear_cost_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_wear_cost_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_wear_cost_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_wear_cost_eur_missing_first'')] | select(''string'') | sort | first
+        | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_wear_cost_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_wear_cost_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_wear_cost_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_wear_cost_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_wear_cost_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_wear_cost_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_wear_cost_eur_missing_last'')] | select(''string'') | sort | last
+        | default('''') %}{% if f and l %}
+
+
+        _{{ ''Wear data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to ''
+        ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_net_return_eur_missing_first'')] | select(''string'') | sort |
+        first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_net_return_eur_missing_last'')] | select(''string'') | sort | last
+        | default('''') %}{% if f and l %}
+
+
+        _{{ ''Bill and wear data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7]
+        ~ '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_battery_loss_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_battery_loss_eur_missing_last'')] | select(''string'') | sort |
+        last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Battery loss data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~
+        '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}
 
 
         _Today is provisional and is the cash result after wear, without the value
@@ -1872,7 +1972,67 @@ views:
 
 
         _{{ ''Missing input: {label}''.replace(''{label}'', names.get(c[14:], c[14:]))
-        }}_{% endif %}{% endfor %}
+        }}_{% endif %}{% endfor %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_solar_benefit_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_solar_benefit_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Solar data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_battery_benefit_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_battery_benefit_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Battery data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_ems_extra_eur_missing_first'')] | select(''string'') | sort | first
+        | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''today_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''yesterday_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''lifetime_ems_extra_eur_missing_last'')] | select(''string'') | sort | last
+        | default('''') %}{% if f and l %}
+
+
+        _{{ ''Data for the EMS comparison not available from '' ~ f[8:10] ~ ''-''
+        ~ f[5:7] ~ '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}
 
 
         _Last month, last year and since start show the value of one regime, with
@@ -1989,7 +2149,37 @@ views:
 
 
         _{{ ''Missing input: {label}''.replace(''{label}'', names.get(c[14:], c[14:]))
-        }}_{% endif %}{% endfor %}
+        }}_{% endif %}{% endfor %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_net_return_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_net_return_eur_missing_last'')] | select(''string'') | sort |
+        last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Bill and wear data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7]
+        ~ '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_feed_in_revenue_eur_missing_first'')] | select(''string'') |
+        sort | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_feed_in_revenue_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Feed-in data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_loss_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_loss_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Battery loss data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~
+        '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}
 
 
         _Theoretical (modelled)_
@@ -2074,7 +2264,37 @@ views:
 
 
         _{{ ''Missing input: {label}''.replace(''{label}'', names.get(c[14:], c[14:]))
-        }}_{% endif %}{% endfor %}
+        }}_{% endif %}{% endfor %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_solar_benefit_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_solar_benefit_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Solar data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_benefit_eur_missing_first'')] | select(''string'') |
+        sort | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_battery_benefit_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Battery data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_ems_extra_eur_missing_first'')] | select(''string'') | sort |
+        first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''month_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_month_ems_extra_eur_missing_last'')] | select(''string'') | sort |
+        last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Data for the EMS comparison not available from '' ~ f[8:10] ~ ''-''
+        ~ f[5:7] ~ '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}
 
 
         **This year / Last year**
@@ -2165,7 +2385,37 @@ views:
 
 
         _{{ ''Missing input: {label}''.replace(''{label}'', names.get(c[14:], c[14:]))
-        }}_{% endif %}{% endfor %}
+        }}_{% endif %}{% endfor %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_net_return_eur_missing_first'')] | select(''string'') | sort |
+        first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_net_return_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_net_return_eur_missing_last'')] | select(''string'') | sort |
+        last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Bill and wear data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7]
+        ~ '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_feed_in_revenue_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_feed_in_revenue_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_feed_in_revenue_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_feed_in_revenue_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Feed-in data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_loss_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_loss_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_loss_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_loss_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Battery loss data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~
+        '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}
 
 
         _Theoretical (modelled)_
@@ -2250,7 +2500,37 @@ views:
 
 
         _{{ ''Missing input: {label}''.replace(''{label}'', names.get(c[14:], c[14:]))
-        }}_{% endif %}{% endfor %}'
+        }}_{% endif %}{% endfor %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_solar_benefit_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_solar_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_solar_benefit_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Solar data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_benefit_eur_missing_first'')] | select(''string'') | sort
+        | first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_battery_benefit_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_battery_benefit_eur_missing_last'')] | select(''string'') | sort
+        | last | default('''') %}{% if f and l %}
+
+
+        _{{ ''Battery data not available from '' ~ f[8:10] ~ ''-'' ~ f[5:7] ~ '' to
+        '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}{% set f = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur_missing_first''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_ems_extra_eur_missing_first'')] | select(''string'') | sort |
+        first | default('''') %}{% set l = [state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''year_ems_extra_eur_missing_last''), state_attr(''sensor.alpha_ems_net_return_after_wear'',
+        ''last_year_ems_extra_eur_missing_last'')] | select(''string'') | sort | last
+        | default('''') %}{% if f and l %}
+
+
+        _{{ ''Data for the EMS comparison not available from '' ~ f[8:10] ~ ''-''
+        ~ f[5:7] ~ '' to '' ~ l[8:10] ~ ''-'' ~ l[5:7] ~ '''' }}_{% endif %}'
   - type: grid
     cards:
     - type: markdown
