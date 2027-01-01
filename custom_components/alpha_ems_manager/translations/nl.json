@@ -1074,7 +1074,7 @@
           "execution_hold_after_charge_stop": "Standaard uit. Zet de hold direct na een laadstop voor een hold. Beter zelfverbruik is aan de planner.",
           "execution_open_row_refresh": "Standaard uit. Lopende kwartierrij volgt het LP-planbeeld zolang geen vermogen is geschreven. Vereist enkele autoriteit.",
           "open_row_for_published_grid_charge": "Standaard uit. Een gepubliceerd netlaaddoel voor het lopende kwartier opent een schemarij als er nu geen rij is.",
-          "open_row_after_campaign_boundary": "Standaard uit. Na een campagne-einde op de grens opent een geplande lading een rij voor het lopende kwartier als er geen is.",
+          "open_row_after_campaign_boundary": "Standaard uit. Na een campagne-einde op de grens opent een geplande lading een rij als er geen is.",
           "plan_rows_suppress_charge_near_full": "Standaard uit. Netlading tot 0,5 kWh wordt hold bij 1,0 kWh ruimte of minder.",
           "execution_carry_within_soc_step": "Standaard uit. Een doelherziening in dezelfde richting onder één SoC-stap (0,4 %) houdt een laadrun.",
           "start_cooldown_after_stage_a_hold_exempt": "Standaard uit. Herstart in dezelfde richting in hetzelfde kwartier na een plan-hold slaat de start-afkoeltijd over.",
