@@ -144,10 +144,9 @@ def test_real_lp_series_rows_feed_the_helper():
     now = datetime(2027, 1, 5, 18, 0, tzinfo=UTC)
     rows = lp_series_rows(build_plan_view(plan, problem, now), None, True)
     assert rows
-    print(rows[0])
     out = missed_night_charge_value(
         rows,
-        local_hour_of=lambda s: s.hour if isinstance(s, datetime) else None,
+        local_hour_of=lambda s: datetime.fromisoformat(s).hour,
         charge_kw_limit=4.0,
         max_soc_kwh=8.0,
         eta=0.9,
