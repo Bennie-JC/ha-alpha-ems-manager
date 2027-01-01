@@ -827,6 +827,7 @@ from .ems.execution.write_feasibility import (
     ActiveRaise,
     AssessConfig,
     assess,
+    energy_above_reserve_kwh,
     hold_gate_benefit_choices,
     holds_from_rows,
     reserve_energy_kwh,
@@ -2306,6 +2307,7 @@ def _shadow_write_feasibility(
                 day_hold_planned=_day_hold_for_release(
                     self.config, rows, now, plan_benefit
                 ),
+                budget_kwh=energy_above_reserve_kwh(rows, now, reserve_kwh),
             ),
         )
         self.write_feasibility_shadow = result.to_dict()
