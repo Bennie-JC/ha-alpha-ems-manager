@@ -116,6 +116,15 @@ the state. `source` is `lp` or `legacy_forecast`.
 `adaptation_applied` and `adaptation_ratio` (whether and how much today's measurement
 rescaled the forecast), `day_type`, `intervals_today`.
 
+**Three whole-day baseline totals (EV excluded; all empty while the forecast is
+withheld or unavailable):** `unadapted_baseline_total_kwh` is the learned baseline
+before today's adaptation (the `baseline_total_kwh` of `battery_plan.forecast.today`).
+`adapted_forecast_total_kwh` is the same forecast after adaptation (measured so far plus
+the adapted remainder; `adapted_total_kwh` in the diagnostics).
+`baseline_forecast_total_kwh` is a deprecated alias with the same value as
+`adapted_forecast_total_kwh`, despite its name: it is not the unadapted baseline. It is
+kept unchanged so existing dashboards keep working.
+
 **When `unknown`?** When there are too few learned days. No forecast is more honest than
 an invented number.
 
