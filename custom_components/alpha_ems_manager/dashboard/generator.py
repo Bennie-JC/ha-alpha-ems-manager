@@ -315,7 +315,7 @@ _PAYBACK_ROW = (
     "| default(state_attr('@E@', 'unavailable_reason_text'), true) "
     "| default(state_attr('@E@', 'unavailable_reason'), true) "
     "| default('@NO_REASON@', true) }}"
-    "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
+    "{%- else -%}{{ @VALUE@ }} @YEARS@{%- endif %}"
 )
 
 #: English prefix of the sensor reason when day rows are missing; the dates follow
@@ -597,6 +597,12 @@ def _number_expr(expr: str, decimals: int, lang: str) -> str:
     if lang == "nl":
         text += ".replace('.', ',')"
     return f"({text} if ({expr} is number and {expr} is not boolean) else {expr})"
+
+
+def _decimal_state_expr(entity: str, lang: str) -> str:
+    """Jinja expression for a numeric state text; Dutch shows a decimal comma."""
+    expr = f"states('{entity}')"
+    return f"{expr}.replace('.', ',')" if lang == "nl" else expr
 
 
 def _invest_format_expr(kind: str, t: TitleLookup) -> str:
@@ -2079,6 +2085,7 @@ def build_dashboard(
                 "NO_REASON": t("payback_no_reason"),
                 "REASON_MAP": _payback_reason_map(t),
                 "YEARS": t("payback_years"),
+                "VALUE": _decimal_state_expr(entity, t("number_locale")),
             },
         )
         for key, label, flag in _PAYBACK_ROWS
@@ -2210,6 +2217,7 @@ def build_dashboard(
                         "NO_REASON": t("learning_no_reason"),
                         "REASON_MAP": "",
                         "YEARS": "%",
+                        "VALUE": f"states('{reliability}')",
                     },
                 ),
             }
