@@ -237,6 +237,7 @@ De dagcijfers van de laatst afgesloten dag kunnen bewust in teken en grootte ver
 `savings_vs_self_consumption` telt de afgesloten grootboekdagen met een baseline (`total_eur` min `self_consumption_total_eur`, dezelfde functie als `saving_vs_plain_self_consumption_eur`; `days_used`, `date_from`, `date_to` en `excluded_count` noemen de dagen), en `saving_vs_baseline_eur` is
 basiskosten min gerealiseerde kosten. Ze verschillen in SoC-herwaardering, definitie van
 de baseline en dagrand, dus vergelijk ze niet één op één.
+De baseline eindigt op de fysieke ondergrens, niet op de noodreserve; zie `baseline_reserve_respected` in de `comparison` van het insight-blok.
 
 ### Van `saving_vs_baseline_eur` naar `net_result_eur`
 
