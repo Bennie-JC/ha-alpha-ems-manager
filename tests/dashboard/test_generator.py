@@ -61,7 +61,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5542: comparison card with three columns.
 #: Updated for #5543: six figures as one two-column table per period.
 #: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
-#: Updated for #5545: day/month net-return markdown cards (open-period marker), year statistic card.
+#: Updated for #5545: day/month net-return cards, year statistic card.
 FULL_HASH = "3ab7a6a4f5210246d399018dd79f73b64e7537e2e425108826ad56d8d06ee006"
 
 
@@ -1235,7 +1235,7 @@ _PERIODS = pytest.param("today", id="day"), pytest.param("month", id="month")
 @pytest.mark.parametrize("period", _PERIODS)
 def test_net_return_card_real_zero_shows_provisional_zero(period):
     ent = DAY if period == "today" else MONTH
-    attrs = {ent: {a: 0.0 for a in _ATTRS} | {"incomplete_minutes": 0}}
+    attrs = {ent: dict.fromkeys(_ATTRS, 0.0) | {"incomplete_minutes": 0}}
     text = _render(_net_return_card("nl", period)["content"], {}, attrs)
     assert text.count("\u20ac 0,00 (voorlopig)") == 3
     assert "nog geen gemeten cijfers" not in text
@@ -1244,7 +1244,7 @@ def test_net_return_card_real_zero_shows_provisional_zero(period):
 @pytest.mark.parametrize("period", _PERIODS)
 def test_net_return_card_zero_with_incomplete_minutes_shows_dash_and_reason(period):
     ent = DAY if period == "today" else MONTH
-    attrs = {ent: {a: 0 for a in _ATTRS} | {"incomplete_minutes": 15}}
+    attrs = {ent: dict.fromkeys(_ATTRS, 0) | {"incomplete_minutes": 15}}
     text = _render(_net_return_card("nl", period)["content"], {}, attrs)
     assert text.count("\u2013 nog geen gemeten cijfers") == 3
     assert "\u20ac" not in text
@@ -1258,7 +1258,7 @@ def test_net_return_card_unknown_shows_dash(period):
 
 
 def test_net_return_cards_render_nl_and_en():
-    nl = {a: 1.5 for a in _ATTRS} | {"incomplete_minutes": 0}
+    nl = dict.fromkeys(_ATTRS, 1.5) | {"incomplete_minutes": 0}
     for period, ent in (("today", DAY), ("month", MONTH)):
         text = _render(_net_return_card("nl", period)["content"], {}, {ent: nl})
         assert "\u20ac 1,50 (voorlopig)" in text
