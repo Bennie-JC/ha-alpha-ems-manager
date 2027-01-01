@@ -282,6 +282,7 @@ from .ems.execution.translate import (
     ACTION_SELF_CONSUME,
     BELOW_MINIMUM,
     MIN_DELIVERY_KWH,
+    PV_CHARGE_NOT_STEERABLE,
     plan_to_quarter_rows,
 )
 from .ems.forecast.device_roles import has_deferrable_device, resolve_device_roles
@@ -771,7 +772,9 @@ def _ng_next_action_normal(coordinator: AlphaEmsCoordinator) -> str | None:
     if _refused_charge_decision(coordinator) is not None:
         return "hold"
     modelled = _modelled_display_action(coordinator)
-    effective = modelled if modelled is not None else advice_action(row.action)
+    effective = (
+        modelled if modelled is not None else advice_action(_display_row_action(row))
+    )
     if _held_overrides(coordinator, effective):
         return "hold"
     if effective == ACTION_CHARGE and _charge_impossible_now(coordinator):
@@ -1014,6 +1017,17 @@ def _decision_explanation(coordinator: AlphaEmsCoordinator) -> Any:
             best_alternative_benefit_eur=None,
             best_alternative_cost_eur=None,
             best_alternative_reason=None,
+        )
+    if found is not None and _pv_charge_not_steerable_now(coordinator):
+        # Display only: the stored explanation keeps its facts, the text no
+        # longer promises a charge the plan does not steer.
+        return replace(
+            found,
+            action=ACTION_HOLD,
+            text_en=_PV_CHARGE_TEXT_EN,
+            text_nl=_PV_CHARGE_TEXT_NL,
+            text_full_en=_PV_CHARGE_TEXT_EN,
+            text_full_nl=_PV_CHARGE_TEXT_NL,
         )
     refused = _refused_charge_decision(coordinator)
     if refused is not None and found is not None:
@@ -2533,6 +2547,40 @@ def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
     return rows[k]
 
 
+def _display_row_action(row: Any) -> str:
+    """The row action as shown: non-steerable PV charge reads ``hold`` (PV surplus).
+
+    Display only. The row itself (``action``, ``not_executable``) is never
+    changed: execution still reads the stored row.
+    """
+    if row.action == ACTION_CHARGE and (
+        getattr(row, "not_executable", None) == PV_CHARGE_NOT_STEERABLE
+    ):
+        return ACTION_HOLD
+    return row.action
+
+
+_PV_CHARGE_TEXT_EN = (
+    "Now: the battery absorbs the PV surplus. The plan does not steer this "
+    "charge and buys nothing from the grid. Alternative: hold."
+)
+_PV_CHARGE_TEXT_NL = (
+    "Nu: de batterij neemt het PV-overschot op. Het plan stuurt deze lading "
+    "niet en koopt niets van het net. Alternatief: vasthouden."
+)
+
+
+def _pv_charge_not_steerable_now(coordinator: AlphaEmsCoordinator) -> bool:
+    """True when the current LP row is charge shown as hold (display only)."""
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    return (
+        row is not None
+        and row.action == ACTION_CHARGE
+        and _display_row_action(row) == ACTION_HOLD
+    )
+
+
 def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
     """Return the economic word for the LP step that contains now, or ``idle``."""
     row = _lp_current_row(coordinator, coordinator.lp_plan_view())
@@ -2550,7 +2598,9 @@ def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
         if row.battery_kwh > MIN_DELIVERY_KWH:
             return ECONOMIC_ACTION_DISCHARGE
         return ECONOMIC_ACTION_IDLE
-    return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
+    return _LP_ROW_ACTION_TO_ECONOMIC.get(
+        _display_row_action(row), ECONOMIC_ACTION_IDLE
+    )
 
 
 def _lp_current_row_flows_kw(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2911,6 +2961,24 @@ def _action_quarters_energy(
     return (ac, value, dc) if found else None
 
 
+def _window_is_pv_charge_only(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView, first: int, last: int
+) -> bool:
+    """True when every LP row of the window is non-steerable PV charge."""
+    config = getattr(coordinator, "config", None)
+    rows = plan_to_quarter_rows(
+        view.plan,
+        view.anchor,
+        bool(getattr(config, "allow_grid_charging", True)),
+        dwell_run_shift=bool(getattr(config, "dwell_run_shift", False)),
+    )
+    window = rows[max(first, 0) : min(last, len(rows))]
+    return bool(window) and all(
+        r.action == ACTION_CHARGE and _display_row_action(r) == ACTION_HOLD
+        for r in window
+    )
+
+
 def _lp_next_action(
     coordinator: AlphaEmsCoordinator, view: LpPlanView, *, held: bool = False
 ) -> tuple[str, dict[str, Any]]:
@@ -2944,6 +3012,20 @@ def _lp_next_action(
     step = timedelta(hours=view.step_h)
     first = round((start - view.anchor) / step)
     last = max(first + 1, round((end - view.anchor) / step))
+    if action == ECONOMIC_ACTION_CHARGE and _window_is_pv_charge_only(
+        coordinator, view, first, last
+    ):
+        # Display only: no steerable grid charge in the window, so it reads hold.
+        return ECONOMIC_ACTION_HOLD, {
+            "starts_at": iso_utc(start),
+            "ends_at": iso_utc(end),
+            "planned_kwh": None,
+            "price_eur_kwh": None,
+            "expected_value_eur": None,
+            "net_value_eur": None,
+            "planned_kwh_reason": "pv_surplus_charge_not_steerable",
+            "reason": coordinator.ems_live.reason,
+        }
     prices = (
         view.import_price if action == ECONOMIC_ACTION_CHARGE else view.export_price
     )

@@ -345,6 +345,12 @@ discharging for your own consumption, no command) is shown as `discharge` with
 execution target is created for it. *Economic Action* keeps showing `idle` for such a
 quarter, because natural inverter self-consumption is not an economic execution.
 
+A planned charge that the plan sources only from PV (`pv_charge_not_steerable`: the
+import only serves the house and nothing is bought from the grid) is shown as `hold`
+(PV surplus) in this sensor, in *Next Action*, in *Economic Action* (`idle`) and in the
+decision explanation, not as `charge`. This is display only: the stored plan row and
+the commands derived from it are unchanged. Real grid charge still reads `charge`.
+
 The stretch also reports `price_eur_kwh` (the kWh-weighted average import price over the
 quarters that discharge), `expected_value_eur` (the discharged energy at the import price
 it avoids buying) and `net_value_eur` (that value minus battery wear on the DC energy;
