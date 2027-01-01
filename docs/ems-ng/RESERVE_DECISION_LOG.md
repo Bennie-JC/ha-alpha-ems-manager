@@ -9,10 +9,13 @@ refusal with its reason, each charge that did not start. Oldest entry first.
 ## Sources
 
 - **Writes** are not copied. At publish time they are taken from the writer's
-  `write_log_today` (today only, at most the last 12 writes) and shown with kind
+  `write_history` (the last 7 days, at most 200 writes; it survives the daily
+  roll and a restart, and the writer diagnostics show it as `write_history`) and
+  shown with kind
   `write_<kind>` (`write_emergency`, `write_financial`, `write_financial_end`,
-  `write_financial_reassert`). `write_log_today` itself only gained the additive
-  field `source`.
+  `write_financial_reassert`). Each history entry has `day`, `at`, `kind`, `level`,
+  `benefit_eur`, `source`, `reason` and `slot_index` (the counter of that kind
+  after the write). `write_log_today` (today only, last 12) is unchanged.
 - **Decisions** are kept in a list of their own, capped at
   `RESERVE_DECISION_LOG_MAX` (100) entries, newest kept. It is stored with the
   diagnostics counters, so it survives a Home Assistant restart, and it is

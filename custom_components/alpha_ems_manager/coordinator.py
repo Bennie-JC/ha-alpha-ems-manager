@@ -15491,13 +15491,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def reserve_decision_log(self) -> list[dict[str, Any]]:
         """Return every reserve write and decision, oldest first (#3257).
 
-        Writes come from the writer's ``write_log_today`` (no second write log);
+        Writes come from the writer's ``write_history`` (all recent days, no second
+        write log);
         decisions, refusals and not-started charges from the stored list.
         """
         entries: list[dict[str, Any]] = []
         writer = getattr(self, "backup_reserve", None)
         real = getattr(writer, "_real", None)
-        for w in list(getattr(real, "write_log", None) or []):
+        for w in list(getattr(real, "write_history", None) or []):
             entries.append(
                 {
                     "at": w.get("at"),

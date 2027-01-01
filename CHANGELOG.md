@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Reserve writer: `write_history` keeps every reserve write of the last 7 days (day, time, level, benefit, source, reason, slot index) across the daily roll and a restart; the reserve decision log reads its writes from it. Diagnostics and accounting only (#5616).
+
 ## [1.0.0-beta.123]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.123.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.123.md). Publish as a pre-release (`prerelease` true, not Latest).
