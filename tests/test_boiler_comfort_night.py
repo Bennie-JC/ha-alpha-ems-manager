@@ -200,3 +200,26 @@ def test_explicit_comfort_reaches_the_lp_load_through_runner_and_bridge() -> Non
     (load,) = problem.loads
     assert load.t_comfort_c == 45.0
     assert build_and_solve(problem).status.lower() == "optimal"
+
+
+def test_night_plan_identical_with_ambient_cop_data_absent_or_invalid() -> None:
+    """Mode: shadow. No ambient/band data (or unusable data): same battery rows."""
+    from custom_components.alpha_ems_manager import ems_runner as r
+    from custom_components.alpha_ems_manager.const import BOILER_AMBIENT_C
+
+    from .test_ems_bridge_boiler import TANK, _coord
+
+    coord = _coord(TANK)
+    assert r.boiler_ambient_c(coord) == BOILER_AMBIENT_C
+    base = _bridge_problem({})
+    (load,) = base.loads
+    assert load.cop_by_step is None
+    assert set(load.t_amb_c) == {BOILER_AMBIENT_C}
+    before = build_and_solve(base)
+    after = build_and_solve(_bridge_problem({}))
+    assert float(before.charge_ac_kwh.sum()) > 0.0
+    assert np.array_equal(before.charge_ac_kwh, after.charge_ac_kwh)
+    assert np.array_equal(before.discharge_ac_kwh, after.discharge_ac_kwh)
+    assert np.array_equal(before.soc_kwh, after.soc_kwh)
+    assert before.emergency_floor_kwh == after.emergency_floor_kwh
+    assert before.physical_floor_kwh == after.physical_floor_kwh

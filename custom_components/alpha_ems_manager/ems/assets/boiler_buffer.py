@@ -50,10 +50,18 @@ from ...const import (
     BOILER_EFFICIENT_BAND_C,
     BOILER_ELEMENT_EFFICIENCY,
 )
-from ..forecast.thermal import DEFAULT_COP_HEATING, CopParams, cop_heating
+from ..forecast.thermal import (
+    COP_MAX,
+    DEFAULT_COP_HEATING,
+    CopParams,
+    cop_heating,
+)
 from .load import LoadRow, LoadSpec, _finite
 
 WATER_KWH_PER_L_K = 4.186 / 3600.0
+
+#: Lowest effective COP the model accepts (resistive-level efficiency).
+COP_MIN_EFFECTIVE = 1.0
 _INF = float("inf")
 
 
@@ -85,8 +93,12 @@ def step_temperature(
     if k in elements:
         eff = BOILER_ELEMENT_EFFICIENCY
     else:
-        params = getattr(inputs, "cop_heating_params", DEFAULT_COP_HEATING)
-        eff = cop_heating(amb, params)
+        by_step = getattr(inputs, "cop_by_step", None)
+        if by_step is not None:
+            eff = by_step[k]
+        else:
+            params = getattr(inputs, "cop_heating_params", DEFAULT_COP_HEATING)
+            eff = cop_heating(amb, params)
     return base + eff * power_kw * h / cap - draw_k
 
 
@@ -114,6 +126,10 @@ class BoilerBufferLoad:
     #: (element runs) and the reachability check keep the old formula.
     heat_kwh_el_per_k: float | None = None
     cop_heating_params: CopParams = DEFAULT_COP_HEATING
+    #: Optional effective COP per step (water-temperature dependent, see
+    #: ``boiler_thermal.band_cop``); ``None`` keeps ``cop_heating(t_amb)``.
+    #: Values are bounded to [1, ``COP_MAX``] when the load is built.
+    cop_by_step: tuple[float, ...] | None = None
     #: Steps heated by the resistive element (efficiency
     #: ``BOILER_ELEMENT_EFFICIENCY``, never the learned rate); empty = none.
     element_steps: Collection[int] = frozenset()
@@ -202,7 +218,16 @@ class BoilerBufferLoad:
             raise ValueError(
                 f"legionella_by_step must be an integer in [1, {self.steps}], got {k!r}"
             )
-        cop = tuple(cop_heating(t, self.cop_heating_params) for t in amb)
+        if self.cop_by_step is None:
+            cop = tuple(cop_heating(t, self.cop_heating_params) for t in amb)
+        else:
+            by_step = tuple(self.cop_by_step)
+            if len(by_step) != self.steps:
+                raise ValueError(f"cop_by_step must have {self.steps} values")
+            for v in by_step:
+                _finite("cop_by_step", v)
+            cop = tuple(min(COP_MAX, max(COP_MIN_EFFECTIVE, v)) for v in by_step)
+            object.__setattr__(self, "cop_by_step", cop)
         object.__setattr__(self, "element_steps", frozenset(self.element_steps))
         object.__setattr__(self, "spec", spec)
         object.__setattr__(self, "t_amb_c", amb)

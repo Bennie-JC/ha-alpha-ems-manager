@@ -188,6 +188,8 @@ class BoilerInputs:
     above_band_factor: float | None = None
     # Steps heated by the resistive element (efficiency 1.0); empty = none.
     element_steps: frozenset[int] = frozenset()
+    # Effective COP per step (water-temperature dependent); ``None`` = COP of t_amb.
+    cop_by_step: tuple[float, ...] | None = None
     # Explicit comfort target; ``None`` (also the derived default) = plain band.
     t_comfort_c: float | None = None
     # Expected legionella cycle energy (kWh) per step, already part of
@@ -1330,6 +1332,10 @@ def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | 
     )
     if boiler.t_comfort_c is not None:
         extra = {**extra, "t_comfort_c": boiler.t_comfort_c}
+    if boiler.cop_by_step is not None:
+        if len(boiler.cop_by_step) < steps:
+            return None
+        extra = {**extra, "cop_by_step": tuple(boiler.cop_by_step[:steps])}
     # A deadline beyond the problem horizon is no constraint (same rule as
     # ``legionella_by_step()``); element steps past the horizon are irrelevant.
     by = boiler.legionella_by_step
