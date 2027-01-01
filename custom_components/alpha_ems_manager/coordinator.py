@@ -120,7 +120,9 @@ from .backup_reserve import (
     FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
     FINANCIAL_LAST_SLOT_MIN_QUARTERS,
     FINANCIAL_MAX_RAISE_S,
+    FINANCIAL_MAX_WRITES_PER_DAY,
     FINANCIAL_RELEASE_MIN_BENEFIT_EUR,
+    FINANCIAL_RESTORE_RESERVED_WRITES,
     GUARD_INVERTER,
     KIND_FINANCIAL,
     KIND_FINANCIAL_END,
@@ -293,6 +295,7 @@ from .const import (
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -329,6 +332,8 @@ from .const import (
     CONF_TARIFF_RULES_FROM,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
+    CONF_TERMINAL_DAYTYPE_SHADOW,
+    CONF_TERMINAL_OUTLOOK_NET_LOAD,
     CONF_TOLERATE_ROLE_GAPS,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
@@ -421,6 +426,7 @@ from .const import (
     DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_MIN_CHARGE_NET_BENEFIT_EUR,
     DEFAULT_NAMED_REFUSAL_NO_OPEN_QUARTER,
+    DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PLAN_QUARTER_START_SOC_ANCHOR,
@@ -437,6 +443,8 @@ from .const import (
     DEFAULT_SERIALIZE_CONTROL_WRITES,
     DEFAULT_START_COOLDOWN_AFTER_STAGE_A_HOLD_EXEMPT,
     DEFAULT_STEERING,
+    DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+    DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
     DEFAULT_TOLERATE_ROLE_GAPS,
     DEFAULT_WRITE_BUDGET_CONSTRAINT,
     DISPATCH_LIMIT_GRID_IMPORT_LIMIT,
@@ -907,6 +915,10 @@ from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
+from .ems.insight.write_budget_shadow import (
+    OUTCOME_FINANCIAL_WRITE,
+    evaluate_write_budget_shadow,
+)
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
@@ -1097,6 +1109,7 @@ from .execution import (
     _quarter_rows,
     action_for_intent,
     actionable_target,
+    admit_campaign_boundary_open_row,
     admit_published_open_row,
     adopt_newest_publication,
     affirms,
@@ -2787,6 +2800,10 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    #: Terminal outlook uses the net load (default off; nothing reads it yet).
+    terminal_outlook_net_load: bool = False
+    #: Day-type shadow for the terminal outlook (default off; nothing reads it yet).
+    terminal_daytype_shadow: bool = False
     #: Tolerate role gaps (default off; nothing reads it yet).
     tolerate_role_gaps: bool = False
     financial_hold_hysteresis: bool = True
@@ -2844,6 +2861,7 @@ class SourceConfig:
     open_row_for_published_grid_charge: bool = (
         DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE
     )
+    open_row_after_campaign_boundary: bool = DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY
     #: A same-direction revision below one SoC step keeps the run (P-2530, off).
     execution_carry_within_soc_step: bool = DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP
     #: Rows: no small grid_charge row near a full battery, with hysteresis
@@ -3138,6 +3156,12 @@ class SourceConfig:
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
             ),
+            terminal_outlook_net_load=bool(
+                value(CONF_TERMINAL_OUTLOOK_NET_LOAD, DEFAULT_TERMINAL_OUTLOOK_NET_LOAD)
+            ),
+            terminal_daytype_shadow=bool(
+                value(CONF_TERMINAL_DAYTYPE_SHADOW, DEFAULT_TERMINAL_DAYTYPE_SHADOW)
+            ),
             tolerate_role_gaps=bool(
                 value(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
             ),
@@ -3230,6 +3254,13 @@ class SourceConfig:
                 value(
                     CONF_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
                     DEFAULT_OPEN_ROW_FOR_PUBLISHED_GRID_CHARGE,
+                )
+                is True
+            ),
+            open_row_after_campaign_boundary=(
+                value(
+                    CONF_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
+                    DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
                 )
                 is True
             ),
@@ -4066,6 +4097,10 @@ def _finite_number(value: Any) -> bool:
     )
 
 
+_WRITE_BUDGET_SHADOW_MAX_RECORDS = 48
+_WRITE_BUDGET_SHADOW_DAYS = 3
+
+
 def _real_worthy(writer: Any) -> bool | None:
     """The real gate's worthy verdict of this round, ``None`` when not a bool."""
     value = getattr(writer, "last_slot_worthy", None)
@@ -4474,6 +4509,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.holding_benefit: dict[str, Any] | None = None
         # Shadow of the last-slot worthy rule with the hold value (display only).
         self.hold_value_shadow: dict[str, Any] | None = None
+        # Latest write-budget shadow result per local day (memory only) and
+        # the capped decision records it is computed from.
+        self.write_budget_shadow_days: dict[str, dict[str, Any]] = {}
+        self._write_budget_shadow_records: dict[str, list[dict[str, Any]]] = {}
         # Write-budget feasibility of the planned holds (shadow, memory only).
         self.write_feasibility_shadow: dict[str, Any] | None = None
         self._insight_day: date | None = None
@@ -4683,6 +4722,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: When the last campaign-scoped stop landed (#3084); read by the start
         #: cooldown so the next campaign's row is not refused as a flap.
         self._last_campaign_end_at: datetime | None = None
+        #: Diagnostics only, memory only (no Store): the outcome of each
+        #: grid-charge quarter published at a campaign boundary, and the
+        #: per-local-day counts built from them (last 14 days).
+        self._boundary_quarter_outcomes: dict[str, str] = {}
+        self._boundary_quarter_days: dict[str, dict[str, Any]] = {}
         self._last_own_stop: tuple[str | None, datetime] | None = None
         #: The last verified owned stop and the ten before it, for diagnostics.
         self._last_stop: dict[str, Any] | None = None
@@ -5790,6 +5834,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _refusal,
                 hold_level_pct=float(target),
                 worthy_real=_real_worthy(writer),
+                writer=writer,
             )
             writer.note_hold_skip(
                 _refusal,
@@ -5834,6 +5879,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 skip,
                 hold_level_pct=float(target),
                 worthy_real=_real_worthy(writer),
+                writer=writer,
             )
             if skip is not None:
                 loss_eur = (
@@ -5875,6 +5921,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 None,
                 hold_level_pct=float(target),
                 worthy_real=_real_worthy(writer),
+                writer=writer,
             )
         # The 12 h cap counts from the start of the continuous raise, not from
         # every round, and a spent cap holds until the plan stops holding.
@@ -7765,6 +7812,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         reason: str | None = None,
         hold_level_pct: float | None = None,
         worthy_real: bool | None = None,
+        writer: Any = None,
     ) -> None:
         """Record this gate decision under the old and the new value rule.
 
@@ -7772,7 +7820,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A refused or no-write row repeating the newest row of the day (same
         window, outcome and reason) is not added again and leaves
         ``_hold_gate_open`` alone.
+
+        The write-budget shadow (memory only, read only) runs first, whether or
+        not the comparison store exists.
         """
+        try:
+            self._note_write_budget_shadow(
+                now,
+                until,
+                plan_benefit,
+                window_ok,
+                protects,
+                outcome,
+                reason,
+                writer,
+            )
+        except Exception:  # a shadow record must never break the gate
+            _LOGGER.debug("write budget shadow failed", exc_info=True)
         try:
             store = getattr(self, "hold_gate_comparison_store", None)
             if store is None or not getattr(
@@ -7813,6 +7877,59 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.schedule_save()
         except Exception:  # a diagnostics record must never break the gate
             _LOGGER.debug("hold gate comparison record failed", exc_info=True)
+
+    def _note_write_budget_shadow(
+        self,
+        now: datetime,
+        until: datetime,
+        plan_benefit: Any,
+        window_ok: bool,
+        protects: bool,
+        outcome: str | None,
+        reason: str | None,
+        writer: Any,
+    ) -> None:
+        """Keep the day's decisions and the evaluator's latest result (shadow)."""
+        key = hgc.day_key(now, dt_util.get_default_time_zone())
+        records = self._write_budget_shadow_records.setdefault(key, [])
+        records.append(
+            {
+                "start": until.isoformat(),
+                "window": bool(window_ok),
+                "benefit": plan_benefit,
+                "hold_value": _holding_value(self),
+                "protects": bool(protects),
+                "outcome": (
+                    OUTCOME_FINANCIAL_WRITE
+                    if outcome == hgc.OUTCOME_WRITTEN
+                    else outcome
+                ),
+                "skip_reason": reason,
+            }
+        )
+        del records[:-_WRITE_BUDGET_SHADOW_MAX_RECORDS]
+        for old in sorted(self._write_budget_shadow_records)[
+            :-_WRITE_BUDGET_SHADOW_DAYS
+        ]:
+            self._write_budget_shadow_records.pop(old, None)
+            self.write_budget_shadow_days.pop(old, None)
+        spent = None
+        counters = getattr(writer, "write_counters", None)
+        if counters is not None:
+            spent = counters(now.date().isoformat())[0]
+        self.write_budget_shadow_days[key] = evaluate_write_budget_shadow(
+            list(records),
+            spent,
+            FINANCIAL_MAX_WRITES_PER_DAY,
+            FINANCIAL_RESTORE_RESERVED_WRITES,
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            floor_option_on=bool(
+                getattr(self.config, "financial_raise_min_benefit_floor", False)
+            ),
+            release_option_on=_release_option(self.config),
+            grid_charge_ahead=bool(getattr(writer, "charge_ahead", False)),
+            day_hold_planned=bool(getattr(writer, "day_hold_planned", False)),
+        )
 
     def _runner_holds(self, day: str) -> list[Any]:
         """The runner's stored hold settlements of the local ``day`` (read only)."""
@@ -10173,6 +10290,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     now,
                 )
         self._quarter = None if plan is None else plan.executing_quarter(now)
+        if (
+            self._quarter is not None
+            and self._quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+        ):
+            self._note_boundary_quarter(self._quarter.quarter_start, "started", None)
         if self._quarter is None:
             self._note_planned_charge_without_row(now)
         self._note_planned_export_without_row(now)
@@ -15353,6 +15475,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:  # diagnostics must never stop the refresh
             _LOGGER.debug("No-schedule-row record failed", exc_info=True)
 
+    def _boundary_row_has_headroom(self, plan: AdmittedPlan, now: datetime) -> bool:
+        """Return whether a boundary-opened row can take its energy; else record it.
+
+        Same test as the charge-start headroom check
+        (``CHARGE_START_MIN_HEADROOM_KWH``): a full battery admits no row and is
+        named ``no_soc_headroom``. An unknown SoC or capacity counts as startable.
+        Never raises.
+        """
+        try:
+            row = plan.row_covering(now)
+            soc = self._read_soc_percent()
+            capacity = getattr(self.config, "battery_capacity_kwh", None)
+            if row is None or soc is None or not capacity or capacity <= 0:
+                return True
+            headroom_kwh = (100.0 - soc) / 100.0 * capacity
+            if headroom_kwh >= min(row.battery_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+                return True
+            self._note_charge_not_started(
+                CHARGE_NOT_STARTED_NO_SOC_HEADROOM, row.start, soc
+            )
+            return False
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("Boundary-row headroom check failed", exc_info=True)
+            return True
+
+    def _lp_charge_row_covering(self, now: datetime) -> Any:
+        """Return the LP plan view's row covering ``now``, or ``None``. Never raises."""
+        try:
+            view = self.lp_plan_view()
+            if view is None or not view.plan.steps:
+                return None
+            rows = plan_to_quarter_rows(
+                view.plan,
+                view.anchor,
+                bool(getattr(self.config, "allow_grid_charging", True)),
+                dwell_run_shift=bool(getattr(self.config, "dwell_run_shift", False)),
+            )
+            return next((r for r in rows if r.start <= now < r.end), None)
+        except Exception:  # an absent LP row only means no admission
+            _LOGGER.debug("LP row lookup failed", exc_info=True)
+            return None
+
     def _note_planned_export_without_row(self, now: datetime) -> None:
         """Record a planned export quarter that never opened as net_export (shadow).
 
@@ -15434,6 +15598,69 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "soc_pct": soc_pct,
             }
         )
+        self._note_boundary_quarter(quarter_start, "not_started", reason)
+
+    def _is_campaign_boundary_quarter(self, quarter_start: datetime) -> bool:
+        """Whether a campaign ended within one tick of this quarter start."""
+        ended = getattr(self, "_last_campaign_end_at", None)
+        if ended is None:
+            return False
+        gap = abs((quarter_start - ended).total_seconds())
+        return gap <= CAMPAIGN_RESTART_MAX_S
+
+    def _note_boundary_quarter(
+        self, quarter_start: datetime, outcome: str, reason: str | None
+    ) -> None:
+        """Count a grid-charge quarter at a campaign boundary. Never raises.
+
+        Diagnostics only and memory only: one outcome per quarter (the first
+        wins), counted per local day for the last 14 days.
+        """
+        try:
+            if not self._is_campaign_boundary_quarter(quarter_start):
+                return
+            key = quarter_start.isoformat()
+            outcomes = self.__dict__.setdefault("_boundary_quarter_outcomes", {})
+            if key in outcomes:
+                return
+            days = self.__dict__.setdefault("_boundary_quarter_days", {})
+            outcomes[key] = outcome
+            day = dt_util.as_local(quarter_start).date().isoformat()
+            row = days.setdefault(
+                day,
+                {
+                    "day": day,
+                    "published": 0,
+                    "started": 0,
+                    "not_started": 0,
+                    "not_started_reasons": {},
+                    "quarters_option_active": 0,
+                },
+            )
+            row["published"] += 1
+            row[outcome] += 1
+            if outcome == "not_started" and reason is not None:
+                reasons = row["not_started_reasons"]
+                reasons[reason] = reasons.get(reason, 0) + 1
+            if getattr(self.config, "open_row_after_campaign_boundary", False):
+                row["quarters_option_active"] += 1
+            for old in sorted(days)[:-14]:
+                del days[old]
+            while len(outcomes) > 200:
+                del outcomes[next(iter(outcomes))]
+        except Exception:  # diagnostics must never stop the refresh
+            _LOGGER.debug("Boundary quarter count failed", exc_info=True)
+
+    @property
+    def campaign_boundary_quarters_report(self) -> dict[str, Any]:
+        """Per-day boundary quarter counts for diagnostics (memory only)."""
+        days = getattr(self, "_boundary_quarter_days", {})
+        return {
+            "days": [
+                {**days[d], "not_started_reasons": dict(days[d]["not_started_reasons"])}
+                for d in sorted(days)
+            ]
+        }
 
     @callback
     def _note_reserve_decision(
@@ -20424,6 +20651,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``_refresh_executing_quarter`` for why a carried row could not work.
         self._admission_refusal = None
         resume = self._adopted_this_refresh and self._quarter_progress_unknown
+        previous_plan_end = None if self._plan is None else self._plan.ends_at
         self._plan, refusal = carry_plan_verbose(
             self._plan,
             self.execution_targets,
@@ -20453,6 +20681,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if opened is not None:
                 self._plan = opened
+                refusal = None
+        if getattr(self.config, "open_row_after_campaign_boundary", False) and (
+            containing_quarter_start(now).isoformat() not in self._abandoned_quarters
+        ):
+            boundary_open = admit_campaign_boundary_open_row(
+                self._plan,
+                previous_plan_end,
+                getattr(self, "_last_campaign_end_at", None),
+                self._lp_charge_row_covering(now),
+                self.execution_targets,
+                now,
+                executable_intents=self._executable_dispatch_intents(),
+                frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
+                max_gap_s=CAMPAIGN_RESTART_MAX_S,
+            )
+            if boundary_open is not None and self._boundary_row_has_headroom(
+                boundary_open, now
+            ):
+                self._plan = boundary_open
                 refusal = None
         self._splice_affirmed_schedule(outcome, now)
         quarter_start = containing_quarter_start(now)

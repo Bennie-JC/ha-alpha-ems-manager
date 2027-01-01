@@ -85,6 +85,8 @@ async def test_advanced_page_has_only_optional_fields(
         "inverter_guards_reserve",
         "hold_value_worthy",
         "hold_value_cumulative",
+        "terminal_outlook_net_load",
+        "terminal_daytype_shadow",
         "tolerate_role_gaps",
         "financial_hold_hysteresis",
         "grid_margin_single_count",

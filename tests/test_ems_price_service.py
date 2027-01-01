@@ -595,6 +595,21 @@ async def test_all_503_today_still_all_down() -> None:
     assert [e.kind for e in service.fallback_history] == ["all_down"]
 
 
+async def test_all_sources_down_warns_once_on_the_transition(caplog) -> None:
+    caplog.set_level(logging.DEBUG)
+    service = svc.PriceService(
+        FakeStore(), FakeClient({"nordpool": None, "energy-charts": None})
+    )
+    await service.async_refresh(_local(13))
+    await service.async_refresh(_local(14))
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "All price sources are down" in r.message
+    ]
+    assert len(warnings) == 1
+
+
 async def test_not_published_primary_falls_back_for_today() -> None:
     store = FakeStore()
     service = svc.PriceService(

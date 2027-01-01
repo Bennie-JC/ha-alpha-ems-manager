@@ -18,6 +18,11 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 )
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import translate as t
+from custom_components.alpha_ems_manager.ems.insight.variant_shadow import (
+    VARIANTS,
+    VariantContext,
+    run_variants,
+)
 from custom_components.alpha_ems_manager.ems.optimizer import (
     Problem,
     SolveError,
@@ -32,6 +37,10 @@ pytestmark = requires_solver
 ETA = 0.94276
 HURDLE = 0.0086
 HOLD = 0.02
+# Fixed NET inputs (not read from the solver), the same for ON and OFF.
+WEAR = 0.012069  # EUR per DC kWh, as ``_battery()``
+SLOPE = 0.25  # EUR per kWh of end SoC above the floor
+FLOOR_KWH = 1.0  # 10 % of 10 kWh
 # 31-12 22:00 UTC (23:00 local) and a start that crosses 1-1 00:00 local.
 START_3112 = datetime(2026, 12, 31, 20, 0, tzinfo=UTC)
 START_CROSS = datetime(2026, 12, 31, 22, 30, tzinfo=UTC)
@@ -129,6 +138,16 @@ def _charge(plan) -> float:
     return sum(s.charge_ac_kwh for s in plan.steps)
 
 
+def _net(plan, problem) -> float:
+    """Grid cost + wear on DC throughput - end-SoC value above the floor."""
+    cost = sum(
+        s.import_kwh * problem.import_price[i] - s.export_kwh * problem.export_price[i]
+        for i, s in enumerate(plan.steps)
+    )
+    dc = sum(s.charge_ac_kwh * ETA + s.discharge_ac_kwh / ETA for s in plan.steps)
+    return cost + WEAR * dc - SLOPE * (plan.end_soc_kwh - FLOOR_KWH)
+
+
 @pytest.mark.parametrize(("name", "make", "start"), FIXTURES)
 def test_night_off_plan_identical_to_option_absent(name, make, start) -> None:
     """OFF == option key absent, every row exact (default config unchanged)."""
@@ -165,6 +184,32 @@ def test_night_3112_on_solves_and_charges_at_least_as_much() -> None:
     assert _charge(on) >= _charge(off)
     # the 0.2829 load is only worth covering once the hold threshold is gone
     assert _charge(on) > _charge(off) + 1e-6
+
+
+def test_night_3112_on_net_not_worse_than_off() -> None:
+    off_p, on_p = night_3112(), night_3112(grid_margin_single_count=True)
+    off, on = solve_plan(off_p), solve_plan(on_p)
+    assert _charge(on) > _charge(off) + 1e-6  # ON differs from OFF
+    assert _net(on, on_p) <= _net(off, off_p) + 1e-6
+
+
+def test_single_count_shadow_variant_leaves_baseline_plan_unchanged() -> None:
+    problem = night_3112()
+    baseline = solve_plan(problem)
+    before = baseline.steps
+    hours = (21, 21, 21, 21, 22, 22, 22, 22, 23, 23, 23, 23, 0, 0, 0, 0)
+    out = run_variants(
+        problem,
+        baseline,
+        VariantContext(local_hours=hours),
+        solve_plan,
+        variants={"grid_margin_single_count": VARIANTS["grid_margin_single_count"]},
+    )
+    rec = out["variants"]["grid_margin_single_count"]
+    assert rec["status"] == "ok"
+    assert baseline.steps == before
+    assert solve_plan(night_3112()).steps == before
+    assert problem.grid_margin_single_count is not True
 
 
 @pytest.mark.parametrize(("name", "make", "start"), FIXTURES)

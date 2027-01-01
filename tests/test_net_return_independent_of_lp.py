@@ -142,7 +142,7 @@ def test_set_insight_passes_battery_efficiency_and_wear_to_the_hold_label():
     problem = SimpleNamespace(
         battery=battery, step_h=0.25, import_price=[0.2920], export_price=[0.05],
         terminal=None, terminal_basis=None, horizon_limit_reason=None,
-        day2_pv_used=None,
+        day2_pv_used=None, terminal_outlook=None, terminal_shadow=None,
     )  # fmt: skip
     runner = _runner()
     coord = SimpleNamespace(insight=None, ems_live=None)
