@@ -1079,6 +1079,43 @@ def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
     }
 
 
+#: Missing finance days line (no title, so an empty render shows no text): the
+#: ISO dates of ``missing_days`` as dd-mm, joined with commas and "and", plus
+#: "and N others" when ``missing_days_total`` exceeds the listed dates.
+_MISSING_DAYS_LINE = (
+    "{%- set d = state_attr('@E@', 'missing_days') -%}"
+    "{%- set n = state_attr('@E@', 'missing_days_total') -%}"
+    "{%- if d is iterable and d is not string and d | length > 0 -%}"
+    "{%- set ns = namespace(l=[]) -%}"
+    "{%- for x in d -%}"
+    "{%- set ns.l = ns.l + [(x | string)[8:10] ~ '-' ~ (x | string)[5:7]] -%}"
+    "{%- endfor -%}"
+    "{%- set extra = (n | int(0)) - (d | length) -%}"
+    "{%- if extra > 0 -%}"
+    "{%- set s = ns.l | join(', ') ~ ' @AND@ ' ~ extra ~ ' @OTHERS@' -%}"
+    "{%- elif ns.l | length > 1 -%}"
+    "{%- set s = ns.l[:-1] | join(', ') ~ ' @AND@ ' ~ ns.l[-1] -%}"
+    "{%- else -%}{%- set s = ns.l[0] -%}"
+    "{%- endif -%}"
+    "@LINE@"
+    "{%- endif -%}"
+)
+
+
+def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
+    """Markdown line naming the days without a finance row; empty when none."""
+    content = _fill(
+        _MISSING_DAYS_LINE,
+        {
+            "E": entity,
+            "AND": t("missing_days_and"),
+            "OTHERS": t("missing_days_others"),
+            "LINE": t("savings_missing_days").replace("{dates}", "{{ s }}"),
+        },
+    )
+    return {"type": "markdown", "content": content}
+
+
 #: Comparison rows: this period against the previous one, in the same realised /
 #: theoretical sections as the six-figure card (the wear cost is not compared).
 _CMP_REALISED_FIGURES: tuple[str, ...] = (
@@ -2048,6 +2085,7 @@ def build_dashboard(
     six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
     if six_entity is not None:
         financial.append(_six_figures_card(six_entity, t))
+        financial.append(_missing_days_card(six_entity, t))
         financial.append(_comparison_card(six_entity, t))
     if profile.has_battery:
         financial.append(_savings_basis_card(e, t))
