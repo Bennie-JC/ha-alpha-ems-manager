@@ -118,6 +118,7 @@ _LATE_FIELDS = (
     "battery_standby_kwh",
     "battery_standby_eur",
     "battery_standby_negative_net_kwh",
+    "battery_standby_negative_net_eur",
     "battery_standby_unknown_quarters",
     "battery_standby_unknown_kwh",
     "battery_standby_unknown_reason",
