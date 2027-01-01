@@ -829,6 +829,7 @@ from .ems.execution.write_feasibility import (
     assess,
     hold_gate_benefit_choices,
     holds_from_rows,
+    reserve_energy_kwh,
 )
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.boiler_temp_filter import BoilerTempFilter
@@ -2272,15 +2273,21 @@ def _shadow_write_feasibility(
         plan_benefit = getattr(
             getattr(self, "decision_explanation", None), "benefit_eur", None
         )
+        capacity_kwh = getattr(self.config, "battery_capacity_kwh", None)
+        reserve_pct = getattr(self, "_reserve_floor_percent", None)
+        reserve_kwh = reserve_energy_kwh(
+            capacity_kwh, reserve_pct() if callable(reserve_pct) else None
+        )
         holds, charges = holds_from_rows(
             rows,
             now,
             now + timedelta(seconds=horizon),
             plan_benefit if isinstance(plan_benefit, float) else None,
             _holding_value(self),
-            getattr(self.config, "battery_capacity_kwh", None),
+            capacity_kwh,
             discharge_efficiency=_shadow_discharge_efficiency(self.config),
             grid_fed_only=_release_option(self.config),
+            reserve_kwh=reserve_kwh,
         )
         used, reasserts, age = writer.write_counters(now.date().isoformat())
         result = assess(

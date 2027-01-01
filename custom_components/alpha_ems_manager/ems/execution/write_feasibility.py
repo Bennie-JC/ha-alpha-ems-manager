@@ -405,6 +405,20 @@ def _lost_value_eur(
     return round(lost * _EUR_SCALE) / _EUR_SCALE
 
 
+def reserve_energy_kwh(
+    capacity_kwh: float | None, reserve_percent: float | None
+) -> float | None:
+    """Energy (kWh) of the reserve: ``capacity * percent / 100``, else None.
+
+    None when the capacity is unknown or not positive, or the percent is unknown.
+    """
+    cap = _number(capacity_kwh)
+    pct = _number(reserve_percent)
+    if cap is None or cap <= 0 or pct is None:
+        return None
+    return cap * pct / 100.0
+
+
 def holds_from_rows(
     rows: Sequence[dict[str, Any]],
     now: datetime,
@@ -414,6 +428,7 @@ def holds_from_rows(
     capacity_kwh: float | None = None,
     discharge_efficiency: float | None = None,
     grid_fed_only: bool = False,
+    reserve_kwh: float | None = None,
 ) -> tuple[list[PlannedHold], list[float]]:
     """Hold windows and charge starts of the plan from ``now`` to ``day_end``.
 
@@ -425,6 +440,10 @@ def holds_from_rows(
     ``lost_value_eur`` per hold is a shadow estimate, see ``_lost_value_eur``.
     ``grid_fed_only`` keeps only grid-fed charge rows in ``charges`` (a row with
     unknown import, load or PV still counts as grid-fed).
+    ``reserve_kwh`` (shadow only) raises the floor of ``lost_value_eur`` to the
+    energy of the current emergency reserve: the floor is the higher of the
+    plan's lowest SoC and ``reserve_kwh``. None (the default, also the planner
+    caller) keeps the plan's lowest SoC as the floor.
     """
     starts = [_instant(r.get("start")) if isinstance(r, dict) else None for r in rows]
     items = [(s, r) for s, r in zip(starts, rows, strict=True) if s is not None]
@@ -435,6 +454,8 @@ def holds_from_rows(
         and (v := _number(r.get("soc_start_kwh"))) is not None
     ]
     soc_floor = min(socs) if socs else None
+    if soc_floor is not None and reserve_kwh is not None:
+        soc_floor = max(soc_floor, reserve_kwh)
     holds: list[PlannedHold] = []
     charges: list[float] = []
     i = 0

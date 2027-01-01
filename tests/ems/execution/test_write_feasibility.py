@@ -837,3 +837,102 @@ def test_lost_value_formula_and_missing_inputs() -> None:
         rows[row][key] = None
         assert _lost(rows) is None, key
     assert _lost(plan()[:2]) is None  # no later value discharge
+
+
+def _reserve_plan():
+    # Awkward values: floor 3.1 kWh (last row), hold start 5.3 kWh.
+    return [
+        _row(0, "hold", 0.0, 5.3, load=2.0, price=0.1049),
+        _row(1, "hold", 0.0, 5.3, load=2.0, price=0.1049),
+        _row(2, "self_consume", -4.0, 5.3, price=0.3137),
+        _row(3, "self_consume", -4.0, 3.1, price=0.3137),
+    ]
+
+
+def _holds(rows, **kw):
+    return holds_from_rows(rows, START, START + timedelta(hours=24), 0.5, None, **kw)
+
+
+def test_lost_value_capped_at_reserve() -> None:
+    spread = 0.3137 - 0.1049
+    # Plan floor 3.1: headroom 2.2 exceeds the 1.0 kWh house load.
+    assert _holds(_reserve_plan())[0][0].lost_value_eur == pytest.approx(
+        round(1.0 * spread, 4), abs=1e-9
+    )
+    # Reserve 4.37 kWh lies above the plan floor: headroom 0.93 kWh.
+    capped = _holds(_reserve_plan(), reserve_kwh=4.37)[0][0].lost_value_eur
+    assert capped == pytest.approx(round(0.93 * spread, 4), abs=1e-9)
+    assert capped < _holds(_reserve_plan())[0][0].lost_value_eur
+    # A reserve below the plan floor changes nothing (max of the two).
+    assert _holds(_reserve_plan(), reserve_kwh=1.7)[0][0].lost_value_eur == (
+        _holds(_reserve_plan())[0][0].lost_value_eur
+    )
+
+
+def test_lost_value_unchanged_without_reserve() -> None:
+    assert _holds(_reserve_plan(), reserve_kwh=None) == _holds(_reserve_plan())
+    holds, charges = _holds(_reserve_plan(), reserve_kwh=None)
+    assert [h.lost_value_eur for h in holds] == [0.2088]
+    assert charges == []
+
+
+def test_lost_value_zero_at_reserve() -> None:
+    for reserve in (5.3, 5.31, 7.77):
+        holds, _ = _holds(_reserve_plan(), reserve_kwh=reserve)
+        assert holds[0].lost_value_eur == 0.0, reserve
+
+
+def test_reserve_energy_kwh() -> None:
+    assert wf.reserve_energy_kwh(13.37, 17) == pytest.approx(13.37 * 17 / 100.0)
+    assert wf.reserve_energy_kwh(10.0, 0) == 0.0
+    for cap in (None, 0, -5.0, "x", True):
+        assert wf.reserve_energy_kwh(cap, 17) is None, cap
+    assert wf.reserve_energy_kwh(13.37, None) is None
+
+
+def _shadow_coord(pct):
+    writer = br.BackupReserveWriter(read=None, write=None, settle_s=0)
+    writer._real.day = START.date().isoformat()
+    writer._real.financial_today = SPENT
+    return SimpleNamespace(
+        backup_reserve=writer,
+        config=SimpleNamespace(hold_value_worthy=False, battery_capacity_kwh=13.37),
+        decision_explanation=SimpleNamespace(benefit_eur=0.5),
+        holding_benefit=None,
+        _reserve_floor_percent=lambda: pct,
+    )
+
+
+def test_shadow_passes_the_reserve_energy_to_holds_from_rows(monkeypatch) -> None:
+    seen = []
+    real = mod.holds_from_rows
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("reserve_kwh", "absent"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(mod, "holds_from_rows", spy)
+    rows = _reserve_plan()
+    coord = _shadow_coord(33)
+    mod._shadow_write_feasibility(coord, rows, START)
+    assert seen == [pytest.approx(13.37 * 33 / 100.0)]
+    # The floor reaches the emitted figure: 4.4121 kWh reserve, 0.8879 headroom.
+    spread = 0.3137 - 0.1049
+    entry = coord.write_feasibility_shadow["infeasible"][0]
+    assert entry["lost_value_eur"] == pytest.approx(
+        round((5.3 - 13.37 * 0.33) * spread, 4), abs=1e-9
+    )
+    # No reserve known (feature off / outage): None, the plan floor stays.
+    seen.clear()
+    coord = _shadow_coord(None)
+    mod._shadow_write_feasibility(coord, rows, START)
+    assert seen == [None]
+    assert coord.write_feasibility_shadow["infeasible"][0]["lost_value_eur"] == (0.2088)
+
+
+def test_planner_caller_does_not_pass_the_reserve() -> None:
+    src = (
+        Path(mod.__file__).parent / "ems" / "planner" / "write_budget.py"
+    ).read_text()
+    assert "holds_from_rows(" in src
+    assert "reserve_kwh" not in src
