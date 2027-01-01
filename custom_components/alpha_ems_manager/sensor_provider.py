@@ -1032,6 +1032,11 @@ DEFAULT_REASONS: dict[str, str] = {
     **_keys(REASON_NO_SOC_SOURCE, "battery_soc"),
     **_keys(REASON_NO_USABLE_CAPACITY, "battery_usable_energy"),
     **_keys(REASON_NOT_CONFIGURED, "battery_owner"),
+    **_keys(
+        REASON_NO_DAY_DATA,
+        "battery_grid_charged_today",
+        "battery_pv_charged_today",
+    ),
     **_keys(REASON_NO_INVESTMENT, "battery_roi"),
     **_keys(REASON_NOT_PLANNED, "campaign_starts_today"),
     **_keys(REASON_NO_DAY_DATA, "actual_load_so_far", "measured_load_so_far"),
