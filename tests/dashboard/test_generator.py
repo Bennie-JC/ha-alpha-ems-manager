@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "a5b99faaf650b0cb7ef5f127443b91672304f46faa674a5b348f018cac2b3f66"
+FULL_HASH = "055f11fb836b9537a161df71e9f314699a4187bf4c2d137be08ab31cc0a2d480"
 
 
 class _Entry:
@@ -1270,8 +1270,8 @@ def test_net_return_month_card_shows_cash_stored_and_total():
         }
     }
     text = _render(card["content"], {}, attrs)
-    assert "Kasresultaat: \u20ac 1.234,50 (voorlopig)" in text
-    assert "Opgeslagen waarde: -\u20ac 2,50 (voorlopig)" in text
+    assert "Gemeten geldstromen: \u20ac 1.234,50 (voorlopig)" in text
+    assert "Waarde van de batterijlading: -\u20ac 2,50 (voorlopig)" in text
     assert "Totaal incl. opgeslagen waarde: \u20ac 1.232,00 (voorlopig)" in text
 
 
