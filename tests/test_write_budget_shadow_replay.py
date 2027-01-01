@@ -96,7 +96,7 @@ async def test_replay_shows_the_shadow_figures_in_diagnostics(env) -> None:
     assert scenario == {k: today[k] for k in WRITE_BUDGET_SHADOW_KEYS}
 
 
-async def test_replay_refused_hold_in_the_last_plan_slot(env) -> None:
+async def test_replay_refused_hold_in_the_last_plan_slot(env, default_budget) -> None:
     """AC-2: 14 written + the refused hold = 15 of 15 plan slots.
 
     The restore slot stays reserved. Both figures are expected to be 1: the
@@ -165,9 +165,16 @@ async def test_live_writes_and_skip_reasons_equal_run_without_shadow(
     assert REFUSED in present[0][1]  # the refusal really happened
 
 
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
 @pytest.fixture(autouse=True)
 def _small_budget(monkeypatch, request) -> None:
     """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
     from tests.legacy_write_budget import pin_legacy_budget
 
     pin_legacy_budget(monkeypatch, request.module.__name__)
