@@ -686,7 +686,7 @@ Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters
 | | |
 |---|---|
 | **UIT** | Zoals voorheen: er verandert niets nadat een campagne op een kwartiergrens eindigt. |
-| **AAN** | Beoogd gedrag: eindigde een campagne op de kwartiergrens en is er een netlading gepland voor het lopende kwartier zonder schemarij, dan wordt daarvoor één rij geopend. De optie wordt opgeslagen maar nog niet gelezen: aanzetten verandert nog niets. |
+| **AAN** | Eindigde een laadcampagne binnen de eerste 75 seconden van een kwartier, eindigde het vorige schema op die grens en heeft het bevroren schema geen uitvoerbare rij voor het lopende kwartier, dan wordt één rij geopend voor de geplande netlading. Het gepubliceerde netlaaddoel wordt gebruikt als dat er is; anders de rij die het LP-plan voor het lopende kwartier heeft. Nooit als het kwartier is afgebroken, als al een rij het kwartier dekt, of als de accu geen ruimte heeft (dan wordt `no_soc_headroom` vastgelegd). |
 
 Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
