@@ -108,5 +108,6 @@ def test_all_views_use_core_cards_only():
 def test_every_statistic_card_has_a_period():
     cards = [c for v in _load()["views"] for c in _view_cards(v)]
     stats = [card for card in cards if card["type"] == "statistic"]
-    assert stats
+    # The dashboard emits no statistic cards since #5620; if one is added
+    # again it must carry a period.
     assert all("period" in card for card in stats)

@@ -446,9 +446,7 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "there is no return or payback to show."
     ),
     REASON_NO_REALISED_SOURCE: (
-        "This device has no registered realised-benefit source yet (for "
-        "example a device in shadow mode, where its settlement is not a saving), "
-        "so there is no payback to show."
+        "No measured saving for this device yet, so there is no payback to show yet."
     ),
     REASON_INSUFFICIENT_HISTORY: (
         "Fewer than 30 complete days of measured return are available, "

@@ -65,5 +65,10 @@ def test_dashboard_and_export_script_do_not_read_the_keys() -> None:
     assert len(files) > 2
     for path in files:
         text = path.read_text(encoding="utf-8")
+        # The payback sensor has a ``control_state`` attribute that the
+        # dashboard reads; it is not the diagnostic sensor key of that name.
+        text = text.replace("``control_state``", "").replace(
+            "state_attr('@E@', 'control_state')", ""
+        )
         for key in DIAGNOSTIC_KEYS:
             assert key not in text, f"{key} appears in {path.name}"
