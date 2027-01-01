@@ -6603,7 +6603,9 @@ def test_diagnostics_finance_days_missing_days() -> None:
 
     from custom_components.alpha_ems_manager.diagnostics import (
         _finance_days_block,
-        _missing_finance_days,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.finance_gaps import (
+        missing_finance_days,
     )
 
     def block(days):
@@ -6620,7 +6622,7 @@ def test_diagnostics_finance_days_missing_days() -> None:
     empty = block([])
     assert empty["missing_days"] == []
     assert empty["reason"] == "no sealed finance days stored yet"
-    assert _missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
+    assert missing_finance_days([{"date": "bad"}, {}, {"date": "2026-12-01"}]) == []
 
 
 # --- planned_vs_feasible (#4149) ---------------------------------------------
