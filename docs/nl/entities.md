@@ -98,6 +98,15 @@ EV-sensor ingesteld, dan is het laden van je auto er al afgetrokken.
 voorspelling is bijgesteld op wat er vandaag echt gebeurde), `day_type`,
 `intervals_today`.
 
+**Drie basislijn-totalen voor de hele dag (zonder EV; allemaal leeg zolang de
+voorspelling wordt achtergehouden of niet beschikbaar is):**
+`unadapted_baseline_total_kwh` is de geleerde basislijn vóór de bijstelling van vandaag
+(het `baseline_total_kwh` in `battery_plan.forecast.today`). `adapted_forecast_total_kwh`
+is dezelfde voorspelling na bijstelling (tot nu toe gemeten plus de bijgestelde rest;
+`adapted_total_kwh` in de diagnostics). `baseline_forecast_total_kwh` is een verouderde
+alias met dezelfde waarde als `adapted_forecast_total_kwh`, ondanks de naam: het is niet de
+onbijgestelde basislijn. Hij blijft ongewijzigd zodat bestaande dashboards blijven werken.
+
 Bij de LP-bron toont `includes` ook `ev` zodra EV-energie in de waarde zit (de gemeten
 totaal bevat die). `measured_ev_so_far_kwh` is het EV-deel van het tot nu toe gemeten
 totaal. `state_actual_so_far_kwh + plan_remaining_kwh = waarde`. De variant zonder EV is

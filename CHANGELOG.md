@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expected house load today sensor: new attributes `unadapted_baseline_total_kwh` (the truly unadapted whole-day baseline) and `adapted_forecast_total_kwh`; `baseline_forecast_total_kwh` keeps its key and value as a deprecated alias of the adapted total. Display only, no effect on planning (#5535).
 - Mode: off by default (option `pv_charge_surplus_only`, constant `CONF_PV_CHARGE_SURPLUS_ONLY`, advanced options). Plumbing only: the option reaches `Problem.pv_charge_surplus_only` and nothing reads it yet. Default-change list: submitting the `advanced` form now also writes `pv_charge_surplus_only` = false into the options (one more frozen default); a later change of `DEFAULT_PV_CHARGE_SURPLUS_ONLY` will not take effect on an installation that has submitted the form (#5478). [off by default]
 
 ## [1.0.0-beta.122]
