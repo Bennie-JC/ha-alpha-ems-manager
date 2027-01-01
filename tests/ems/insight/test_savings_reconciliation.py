@@ -420,3 +420,99 @@ def test_ac3_totals_sum_only_days_with_all_terms() -> None:
     assert abs(out["common_total_explained_eur"] - 2.0) < 1e-9
     assert abs(out["common_total_unexplained_eur"] - 1.5) < 1e-9
     assert out["common_total_difference_eur"] == 7.0
+
+
+def _bridge_fin(d: str, base, real, cash, wear, stored) -> FinanceDay:
+    return FinanceDay(
+        date=d,
+        plain_self_consumption_cost_eur=base,
+        actual_net_cost_eur=real,
+        cash_saving_eur=cash,
+        wear_eur=wear,
+        stored_value_eur=stored,
+    )
+
+
+def test_bridge_ac1_cash_to_ledger_to_evaluation() -> None:
+    led = _led("2026-12-31", 1.3267, 1.25)
+    led.wear_eur = 0.0931
+    led.soc_adjust_eur = 0.0412
+    out = savings_reconciliation(
+        [led], [_bridge_fin("2026-12-31", 2.113, 2.17, 0.2817, 0.1248, 0.02)]
+    )
+    bridge = out["rows"][0]["bridge"]
+    assert bridge["informational"] is True
+    assert bridge["reasons"] == []
+    inputs, steps = bridge["inputs"], bridge["steps"]
+    assert inputs["cash_saving_eur"] == 0.2817
+    assert inputs["wear_eur"] == 0.1248
+    assert inputs["stored_value_eur"] == 0.02
+    assert inputs["ledger_wear_eur"] == 0.0931
+    assert inputs["ledger_soc_adjust_eur"] == 0.0412
+    assert abs(inputs["ledger_saving_eur"] - 0.0767) < 1e-9
+    assert abs(inputs["evaluation_saving_eur"] - -0.057) < 1e-9
+    assert abs(steps["cash_minus_wear_plus_stored_eur"] - 0.1769) < 1e-9
+    assert abs(steps["cash_to_ledger_remainder_eur"] - -0.1002) < 1e-9
+    assert abs(steps["ledger_to_evaluation_difference_eur"] - 0.1337) < 1e-9
+    assert (
+        steps["ledger_to_evaluation_difference_eur"] == out["rows"][0]["difference_eur"]
+    )
+    assert steps["unexplained_eur"] == out["rows"][0]["unexplained_eur"]
+    json.dumps(out)
+
+
+def test_bridge_missing_input_is_none_with_named_reason() -> None:
+    out = savings_reconciliation(
+        [_led("2026-12-31", 1.3267, 1.25)],
+        [_bridge_fin("2026-12-31", 2.113, 2.17, 0.2817, None, 0.02)],
+    )
+    row = out["rows"][0]
+    steps = row["bridge"]["steps"]
+    assert row["bridge"]["inputs"]["wear_eur"] is None
+    assert steps["cash_minus_wear_plus_stored_eur"] is None
+    assert steps["cash_to_ledger_remainder_eur"] is None
+    assert row["bridge"]["reasons"] == ["wear_eur missing"]
+    # second leg unaffected
+    assert abs(steps["ledger_to_evaluation_difference_eur"] - 0.1337) < 1e-9
+    assert out["common_total_cash_to_ledger_remainder_eur"] is None
+
+
+def test_bridge_existing_values_unchanged_and_not_in_other_totals() -> None:
+    led = _led("2026-12-31", 1.3267, 1.25)
+    with_bridge = savings_reconciliation(
+        [led], [_bridge_fin("2026-12-31", 2.113, 2.17, 0.2817, 0.1248, 0.02)]
+    )
+    without = savings_reconciliation([led], [_fin("2026-12-31", 2.113, 2.17)])
+    for key in (
+        "common_total_ledger_eur",
+        "common_total_evaluation_eur",
+        "common_total_difference_eur",
+        "common_total_explained_eur",
+        "common_total_unexplained_eur",
+        "headline_gap_split",
+    ):
+        assert with_bridge[key] == without[key], key
+    a, b = with_bridge["rows"][0], without["rows"][0]
+    for key in b:
+        if key in ("bridge", "components", "evaluation_stored_value_eur"):
+            continue
+        assert a[key] == b[key], key
+
+
+def test_bridge_common_total_sums_only_complete_days() -> None:
+    out = savings_reconciliation(
+        [
+            _led("2026-12-29", 1.5123, 1.4),  # remainder below
+            _led("2026-12-30", 1.3267, 1.25),
+            _led("2026-12-31", 1.3267, 1.25),
+        ],
+        [
+            _bridge_fin("2026-12-29", 2.0, 1.9, 0.3111, 0.1, 0.0213),
+            _bridge_fin("2026-12-30", 2.113, 2.17, 0.2817, 0.1248, 0.02),
+            _bridge_fin("2026-12-31", 2.113, 2.17, 0.2817, None, 0.02),
+        ],
+    )
+    day1 = 1.5123 - 1.4 - (0.3111 - 0.1 + 0.0213)
+    day2 = (1.3267 - 1.25) - (0.2817 - 0.1248 + 0.02)
+    total = out["common_total_cash_to_ledger_remainder_eur"]
+    assert abs(total - (day1 + day2)) < 1e-9
