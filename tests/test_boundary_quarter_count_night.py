@@ -11,12 +11,14 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from custom_components.alpha_ems_manager.const import (
     CAMPAIGN_RESTART_MAX_S,
     DEFAULT_OPEN_ROW_AFTER_CAMPAIGN_BOUNDARY,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_diagnostics import _counters_coordinator, _FakeStore
 from .test_investment_plan_unchanged import _night_problem, _wear
@@ -116,3 +118,29 @@ def test_night_plan_identical_with_counter_filled() -> None:
     assert np.array_equal(before.soc_kwh, after.soc_kwh)
     assert before.emergency_floor_kwh == after.emergency_floor_kwh
     assert before.physical_floor_kwh == after.physical_floor_kwh
+
+
+@pytest.fixture
+def live_surface(hass, control_surface):
+    from .test_beta24_live_charge import LiveSurface
+
+    return LiveSurface(hass)
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_started_counted_through_the_real_tick(
+    hass, config_data, source_entities, frank, live_surface
+) -> None:
+    """The ``started`` hook runs in the real refresh, not just as a helper."""
+    from .test_beta24_live_charge import owned_live_charge, step_once
+    from .test_beta27_quarter_execution import quarter_at
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    q = quarter_at(10, 45, battery=2.0, authorised=2.0).quarter_start
+    coordinator._last_campaign_end_at = q
+    coordinator._boundary_quarter_outcomes = {}
+    coordinator._boundary_quarter_days = {}
+    await step_once(hass, coordinator, live_surface, hour=10, minute=45, second=5)
+    assert coordinator._quarter is not None
+    days = coordinator.campaign_boundary_quarters_report["days"]
+    assert [(d["published"], d["started"]) for d in days] == [(1, 1)]
