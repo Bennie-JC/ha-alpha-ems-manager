@@ -135,3 +135,37 @@ def test_the_122_notes_have_the_install_step_and_no_placeholders():
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     unreleased = changelog.split("## [1.0.0-beta.121]")[0]
     assert not re.search(r"<[A-Za-z]+>|TODO-", unreleased)
+
+
+def _gate9(text: str) -> str:
+    return text.split("### 9. Sensor values")[1].split("### 10.")[0]
+
+
+def test_gate_9_documents_the_agreed_unknown_reasons():
+    from custom_components.alpha_ems_manager.data_provider.reasons import (
+        REASON_NOT_CONNECTED,
+        REASON_TOO_FEW_SAMPLES,
+    )
+
+    gate = " ".join(_gate9(DOC.read_text(encoding="utf-8")).split())
+    assert "Expected unknown values" in gate
+    assert f"`{REASON_TOO_FEW_SAMPLES}`" in gate
+    assert f"`{REASON_NOT_CONNECTED}`" in gate
+    assert "Any other unknown, or an unknown without a reason, still fails" in gate
+    source = (PACKAGE / "sensor_provider.py").read_text(encoding="utf-8")
+    for key in (
+        "forecast_reliability",
+        "ev_charge_plan",
+        "ev_expected_soc_at_departure",
+        "ev_expected_cost",
+        "expected_ev_need",
+    ):
+        assert f"`{key}`" in gate
+        assert f'"{key}"' in source
+
+
+def test_the_log_check_section_keeps_a_repeating_warning_out_of_the_count():
+    text = " ".join(DOC.read_text(encoding="utf-8").split())
+    assert "## Log check" in text
+    assert "while the fallback source works, and that does not keep repeating" in text
+    assert "is not a new warning" in text
