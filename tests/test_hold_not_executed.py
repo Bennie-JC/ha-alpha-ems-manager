@@ -536,9 +536,47 @@ async def test_ac2_a_charge_decision_is_never_rewritten(env) -> None:
     assert coord.display_quarter_decision() == raw
 
 
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
+@pytest.mark.parametrize(
+    ("financial_today", "refusal"),
+    [(14, "hold_last_slot_reserved"), (15, "hold_budget_spent")],
+)
+async def test_5655_default_budget_refusal_reason_after_14_and_15_writes(
+    env, default_budget, financial_today, refusal
+) -> None:
+    """D-0607: on the shipped 16/day budget the refusal carries the same reason."""
+    coord = env.coord
+    coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
+    _fresh_writer(env, financial_today=financial_today)
+    _decision(env, "hold")
+    await _step(env)
+    assert coord.backup_reserve._real.hold_skips_today == {refusal: 1}
+    assert coord.hold_not_executed_record.reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
+
+
+@pytest.mark.parametrize("done", [2, 13])
+async def test_5655_default_budget_still_writes_a_hold_after_2_and_13_writes(
+    env, default_budget, done
+) -> None:
+    """Two writes no longer reserve the last slot; the 14th plan write is free."""
+    coord = env.coord
+    coord.decision_explanation = SimpleNamespace(benefit_eur=1.0)
+    _fresh_writer(env, financial_today=done)
+    _decision(env, "hold")
+    await _step(env)
+    assert coord.backup_reserve._real.hold_skips_today == {}
+    assert coord.hold_not_executed_record is None
+
+
 @pytest.fixture(autouse=True)
 def _small_budget(monkeypatch, request) -> None:
     """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
     from tests.legacy_write_budget import pin_legacy_budget
 
     pin_legacy_budget(monkeypatch, request.module.__name__)
