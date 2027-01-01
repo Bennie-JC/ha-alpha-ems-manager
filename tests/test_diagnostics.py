@@ -165,6 +165,7 @@ async def test_diagnostics_report_every_documented_section(
         "payback_window",
         # Shadow hold value and the last-slot worthy rule with it (display only).
         "hold_value_shadow",
+        "write_budget_shadow",
         # When the current LP plan was computed (#2823).
         "plan_meta",
         # Why the plan may leave energy above reserve unused (#4511).
@@ -4592,6 +4593,28 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     )
     missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
     assert not missing
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_write_budget_shadow_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        WRITE_BUDGET_SHADOW_KEYS,
+    )
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    start = text.index("(`write_budget_shadow`")
+    end = text.index("\n## ", start)
+    section = text[start:end]
+    assert "<" not in section and "TODO" not in section
+    at = 0
+    for key in WRITE_BUDGET_SHADOW_KEYS:
+        found = section.find(f"`{key}`", at)
+        assert found >= 0, f"{key} missing or out of order in docs/{lang}"
+        at = found + 1
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
