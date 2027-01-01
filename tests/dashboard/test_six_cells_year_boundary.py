@@ -1,4 +1,4 @@
-"""Six-figure cells keep the 2026 values (with a regime marker) after 1 January.
+"""Six-figure cells keep the 2026 values (regime in the period line) after 1 January.
 
 A small local Jinja helper renders the generated cells over synthetic sensor
 attributes shaped like ``flat_six_figures`` output for 31-12, 1-1 and 2-1.
@@ -28,12 +28,44 @@ def _render(content: str, attrs: dict) -> str:
     return env.from_string(content).render(state_attr=lambda _e, name: attrs.get(name))
 
 
-def _row(lang: str, figure: str, attrs: dict) -> list[str]:
+SCOPE_ORDER = (
+    "today",
+    "yesterday",
+    "month",
+    "last_month",
+    "year",
+    "last_year",
+    "lifetime",
+)
+
+
+def _blocks(lang: str, attrs: dict) -> dict[str, tuple[str, dict[str, str]]]:
+    """Realised section per period: the period line and ``{figure label: cell}``."""
     content = gen._six_figures_card(ENTITY, _t(lang))["content"]
     out = _render(content, attrs)
+    realised = out.split(f"**{titles.TITLES[lang]['six_section_theoretical']}**")[0]
+    section = f"**{titles.TITLES[lang]['six_section_realised']}**"
+    blocks: dict[str, tuple[str, dict[str, str]]] = {}
+    scope = ""
+    scope_iter = iter(SCOPE_ORDER)
+    for line in realised.splitlines():
+        if line.startswith("**") and line.endswith("**") and line != section:
+            scope = next(scope_iter)
+            blocks[scope] = (line.strip("*"), {})
+        elif line.startswith("|") and not line.startswith(("| |", "|---")):
+            label, cell = (c.strip() for c in line.strip("|").split("|"))
+            blocks[scope][1][label] = cell
+    return blocks
+
+
+def _row(lang: str, figure: str, attrs: dict) -> list[str]:
     label = titles.TITLES[lang][f"six_{figure}"]
-    line = next(x for x in out.splitlines() if x.startswith(f"| {label} |"))
-    return [c.strip() for c in line.strip("|").split("|")][1:]
+    blocks = _blocks(lang, attrs)
+    return [blocks[scope][1][label] for scope in SCOPE_ORDER]
+
+
+def _heads(lang: str, attrs: dict) -> dict[str, str]:
+    return {scope: head for scope, (head, _c) in _blocks(lang, attrs).items()}
 
 
 def _attrs(day: str) -> dict:
@@ -103,20 +135,41 @@ def _cols(row: list[str]) -> dict[str, str]:
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_ac1_last_year_shows_2026_amount_on_2_jan(lang: str) -> None:
-    cols = _cols(_row(lang, "net_return_eur", _attrs("2-1")))
+    a = _attrs("2-1")
+    cols = _cols(_row(lang, "net_return_eur", a))
+    heads = _heads(lang, a)
     marker = titles.TITLES[lang]["six_regime_netting_2026"]
-    assert cols["last_year"] != DASH
-    assert "100" in cols["last_year"] and f"({marker})" in cols["last_year"]
-    assert cols["last_month"].endswith(f"({marker})")
+    assert cols["last_year"] != DASH and "100" in cols["last_year"]
+    assert "(" not in cols["last_year"]
+    assert heads["last_year"].endswith(f"({marker})")
+    assert heads["last_month"].endswith(f"({marker})")
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_ac2_lifetime_shows_latest_regime_not_a_sum(lang: str) -> None:
-    cols = _cols(_row(lang, "net_return_eur", _attrs("2-1")))
+    a = _attrs("2-1")
+    cols = _cols(_row(lang, "net_return_eur", a))
     marker = titles.TITLES[lang]["six_regime_post_netting_2027"]
     assert re.search(r"2[.,]00", cols["lifetime"])
     assert "102" not in cols["lifetime"]
-    assert cols["lifetime"].endswith(f"({marker})")
+    assert f"({marker})" in _heads(lang, a)["lifetime"]
+    assert "(" not in cols["lifetime"]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_regime_name_appears_once_per_period_line(lang: str) -> None:
+    a = _attrs("2-1")
+    out = _render(gen._six_figures_card(ENTITY, _t(lang))["content"], a)
+    for rid in ("netting_2026", "post_netting_2027"):
+        name = titles.TITLES[lang][f"six_regime_{rid}"]
+        lines = [ln for ln in out.splitlines() if name in ln]
+        # Only period lines (bold, no table cell) carry a regime name.
+        assert lines and all(
+            ln.startswith("**") and ln.endswith("**") for ln in lines
+        ), lines
+    heads = _heads(lang, a)
+    for scope in ("today", "yesterday", "month", "year"):
+        assert "(" not in heads[scope]
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
@@ -137,7 +190,8 @@ def test_ac3_cells_over_the_year_boundary(lang: str, day: str) -> None:
             assert cols[scope] == DASH
         else:
             assert cols[scope] != DASH
-            assert cols[scope].endswith(")")
+            assert "(" not in cols[scope]
+            assert _heads(lang, a)[scope].endswith(")")
     if day != "2-1":
         # 2026 is never lost: lifetime keeps 2026 until a 2027 day is sealed
         assert "100" in cols["lifetime"]
@@ -160,16 +214,17 @@ def test_cell_without_value_keeps_dash_and_reason_in_legend() -> None:
 def test_unknown_regime_id_is_shown_raw_and_no_regime_adds_no_marker() -> None:
     a = _attrs("1-1")
     a["last_year_regime"] = "future_regime"
-    assert _cols(_row("en", "net_return_eur", a))["last_year"].endswith(
-        "(future_regime)"
-    )
+    assert _heads("en", a)["last_year"].endswith("(future_regime)")
     a["last_year_regime"] = None
-    assert not _cols(_row("en", "net_return_eur", a))["last_year"].endswith(")")
+    assert not _heads("en", a)["last_year"].endswith(")")
 
 
 def test_today_and_current_periods_carry_no_regime_marker() -> None:
-    cols = _cols(_row("en", "net_return_eur", _attrs("31-12")))
+    a = _attrs("31-12")
+    cols = _cols(_row("en", "net_return_eur", a))
     assert "(" not in cols["month"] and "(" not in cols["year"]
+    heads = _heads("en", a)
+    assert "(" not in heads["month"] and "(" not in heads["year"]
 
 
 def _days_attrs(used: int, total: int) -> dict:
@@ -187,7 +242,7 @@ def test_partial_coverage_cell_shows_day_set(lang: str, text: str) -> None:
     cols = _cols(_row(lang, "net_return_eur", _days_attrs(1, 15)))
     for scope in ("month", "last_month", "lifetime"):
         assert f"({text})" in cols[scope]
-    assert cols["lifetime"].count("(") == 2  # regime marker and day set
+    assert cols["lifetime"].count("(") == 1  # the day set only
     assert "days" not in cols["year"] and "dagen" not in cols["year"]
 
 
@@ -208,10 +263,7 @@ def test_today_cell_never_gets_day_set() -> None:
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_lifetime_header_names_first_data_day(lang: str) -> None:
-    content = gen._six_figures_card(ENTITY, _t(lang))["content"]
     title = titles.TITLES[lang]["six_period_lifetime"]
-    out = _render(content, {"lifetime_first_day": "2026-12-15"})
-    head = next(x for x in out.splitlines() if title in x and "---" not in x)
-    assert f"{title} (15-12-2026)" in head
-    out = _render(content, {})
-    assert f"{title} |" in out and f"{title} (" not in out
+    a = {"lifetime_first_day": "2026-12-15"}
+    assert _heads(lang, a)["lifetime"].startswith(f"{title} (15-12-2026)")
+    assert not _heads(lang, {})["lifetime"].startswith(f"{title} (")

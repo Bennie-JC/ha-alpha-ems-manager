@@ -59,7 +59,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5192: the net-return card is markdown with window and days.
 #: Updated for #5313: the payback row also takes the reason branch on status.
 #: Updated for #5542: comparison card with three columns.
-FULL_HASH = "bfaf456d8c10fc6d69ddc58a1b16393accd80329192d39f44671d4319367dfe3"
+#: Updated for #5543: six figures as one two-column table per period.
+FULL_HASH = "643b2be1cb1c5093b767f5a683f8d477f082fb742d31ef88e5ece737f82905d0"
 
 
 class _Entry:
@@ -592,11 +593,12 @@ def test_six_figures_card_shows_a_zero_value_not_its_reason(zero):
         # last_year_net_return_eur absent: a dash as well
     }
     text = _render(card["content"], {ent: "0"}, {ent: attrs})
-    row = next(ln for ln in text.splitlines() if ln.startswith("| Net return |"))
-    cells = [c.strip() for c in row.strip("|").split("|")]
-    assert cells[3] == "€ 0.00"
+    rows = [ln for ln in text.splitlines() if ln.startswith("| Net return |")]
+    cells = [[c.strip() for c in r.strip("|").split("|")][1] for r in rows]
+    # Period order: today, yesterday, month, last month, year, last year, start.
+    assert cells[2] == "€ 0.00"
+    assert cells[4] == "\u2013"
     assert cells[5] == "\u2013"
-    assert cells[6] == "\u2013"
     assert "stale reason" not in text
 
 
