@@ -444,6 +444,17 @@ self_consumption_realized_eur`, the value of the baseline's simulated SoC change
 only days with all three. `baseline_soc_value_eur` is a hypothesis for part of the
 unexplained remainder, awaiting confirmation on live data; it is not stated as the cause.
 
+Each row also carries an informational `bridge` from the cash figure to the ledger and
+evaluation savings, from stored figures only, in this order:
+`cash_minus_wear_plus_stored_eur = cash_saving_eur - wear_eur + stored_value_eur`
+(evaluation day); `cash_to_ledger_remainder_eur = ledger_saving_eur -
+cash_minus_wear_plus_stored_eur` (negative: the ledger saving is below it);
+`ledger_to_evaluation_difference_eur = ledger_saving_eur - evaluation_saving_eur`, with
+the `unexplained_eur` left after the terms above. The ledger day's own `wear_eur` and
+`soc_adjust_eur` are echoed for reading only. A missing input gives `None` (never 0) and
+`bridge.reasons` names it. `common_total_cash_to_ledger_remainder_eur` sums only days with
+every input. The baseline SoC term stays a hypothesis; the remainder is not a cause.
+
 ## Utilisation of the perfect-foresight optimum
 
 Utilisation = (`plain_self_consumption_cost_eur` - `actual_net_cost_eur`) /
