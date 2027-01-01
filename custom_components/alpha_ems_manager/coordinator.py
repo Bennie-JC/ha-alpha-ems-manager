@@ -275,6 +275,8 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_CUMULATIVE,
+    CONF_TERMINAL_DAYTYPE_SHADOW,
+    CONF_TERMINAL_OUTLOOK_NET_LOAD,
     CONF_HOLD_VALUE_WORTHY,
     CONF_HOLIDAY_PERIOD_DAY_TYPE,
     CONF_HOUSE_LOAD_ENTITY,
@@ -411,6 +413,8 @@ from .const import (
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
+    DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+    DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
     DEFAULT_INVERTER_AC_MAX_KW,
@@ -2713,6 +2717,8 @@ class SourceConfig:
     hold_value_worthy: bool = False
     #: Cumulative hold run value drives the gate and worthy test (default off).
     hold_value_cumulative: bool = False
+    terminal_outlook_net_load: bool = False
+    terminal_daytype_shadow: bool = False
     #: Tolerate role gaps (default off; nothing reads it yet).
     tolerate_role_gaps: bool = False
     financial_hold_hysteresis: bool = True
@@ -3060,6 +3066,12 @@ class SourceConfig:
             ),
             hold_value_cumulative=bool(
                 value(CONF_HOLD_VALUE_CUMULATIVE, DEFAULT_HOLD_VALUE_CUMULATIVE)
+            ),
+            terminal_outlook_net_load=bool(
+                value(CONF_TERMINAL_OUTLOOK_NET_LOAD, DEFAULT_TERMINAL_OUTLOOK_NET_LOAD)
+            ),
+            terminal_daytype_shadow=bool(
+                value(CONF_TERMINAL_DAYTYPE_SHADOW, DEFAULT_TERMINAL_DAYTYPE_SHADOW)
             ),
             tolerate_role_gaps=bool(
                 value(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)

@@ -184,6 +184,8 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOLD_VALUE_CUMULATIVE,
+    CONF_TERMINAL_DAYTYPE_SHADOW,
+    CONF_TERMINAL_OUTLOOK_NET_LOAD,
     CONF_HOLD_VALUE_WORTHY,
     CONF_HOLIDAY_PERIOD_DAY_TYPE,
     CONF_HORIZON_EXTENDED_ENABLED,
@@ -340,6 +342,8 @@ from .const import (
     DEFAULT_GRID_MARGIN_SINGLE_COUNT,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_HOLD_VALUE_CUMULATIVE,
+    DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+    DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
     DEFAULT_HOLD_VALUE_WORTHY,
     DEFAULT_HOLIDAY_PERIOD_DAY_TYPE,
     DEFAULT_HORIZON_EXTENDED_ENABLED,
@@ -4874,6 +4878,24 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_TERMINAL_OUTLOOK_NET_LOAD,
+                    default=bool(
+                        current(
+                            CONF_TERMINAL_OUTLOOK_NET_LOAD,
+                            DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_TERMINAL_DAYTYPE_SHADOW,
+                    default=bool(
+                        current(
+                            CONF_TERMINAL_DAYTYPE_SHADOW,
+                            DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_TOLERATE_ROLE_GAPS,
                     default=bool(
                         current(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
@@ -5124,6 +5146,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_HOLD_VALUE_CUMULATIVE in user_input:
                     merged[CONF_HOLD_VALUE_CUMULATIVE] = bool(
                         user_input[CONF_HOLD_VALUE_CUMULATIVE]
+                    )
+                if CONF_TERMINAL_OUTLOOK_NET_LOAD in user_input:
+                    merged[CONF_TERMINAL_OUTLOOK_NET_LOAD] = bool(
+                        user_input[CONF_TERMINAL_OUTLOOK_NET_LOAD]
+                    )
+                if CONF_TERMINAL_DAYTYPE_SHADOW in user_input:
+                    merged[CONF_TERMINAL_DAYTYPE_SHADOW] = bool(
+                        user_input[CONF_TERMINAL_DAYTYPE_SHADOW]
                     )
                 if CONF_TOLERATE_ROLE_GAPS in user_input:
                     merged[CONF_TOLERATE_ROLE_GAPS] = bool(

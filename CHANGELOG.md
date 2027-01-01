@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Mode: off by default (options `terminal_outlook_net_load` and `terminal_daytype_shadow`, `advanced` options form; #5570). Plumbing only: both new keys default to False and nothing reads them yet. Default-change list: both keys are new and their default equals the runtime default, so freezing them when the `advanced` form is submitted is harmless; a later change of `DEFAULT_TERMINAL_OUTLOOK_NET_LOAD` or `DEFAULT_TERMINAL_DAYTYPE_SHADOW` needs the key set explicitly through the options flow on installations that submitted the form. [off by default]
+
 ## [1.0.0-beta.122]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.122.md). Publish as a full release (Latest) with `prerelease` false.
