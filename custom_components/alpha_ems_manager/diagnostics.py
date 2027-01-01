@@ -5083,6 +5083,8 @@ def _savings_reconciliation_block(
         # The daily runtime check of the sensor figure against the day rows.
         runtime = getattr(coordinator, "_savings_reconciliation", None)
         block["runtime"] = runtime
+        block["excluded_dates"] = list((runtime or {}).get("excluded_dates") or [])
+        block["excluded_count"] = (runtime or {}).get("excluded_count") or 0
         block["status"] = (runtime or {}).get("status", "unavailable")
         # Why the status is what it is: the runtime reason, else the stored
         # skip reason, else the check has not run yet.

@@ -2261,11 +2261,16 @@ def _reconciliation_attributes(coordinator: Any) -> dict[str, Any]:
         return {
             "reconciliation_status": "unavailable",
             "reconciliation_reason": "not checked yet",
+            "reconciliation_excluded_dates": [],
+            "reconciliation_excluded_count": 0,
         }
+    excluded = [d for d in (last.get("excluded_dates") or ()) if isinstance(d, str)]
     return {
         "reconciliation_status": last.get("status"),
         "reconciliation_reason": last.get("reason"),
         "reconciliation_difference_eur": last.get("difference_eur"),
+        "reconciliation_excluded_dates": sorted(excluded)[-8:],
+        "reconciliation_excluded_count": last.get("excluded_count") or 0,
     }
 
 

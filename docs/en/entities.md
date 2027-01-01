@@ -884,7 +884,7 @@ Realised figure over the sealed days kept; see
 
 The total of the system (net return after wear plus the value of its change in stored
 energy) minus the total of plain self-consumption over the same flows. Sealed days without a
-stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`plain_self_consumption`), `wear_included` (`true`) and `stored_value_included` (`true`).
+stored baseline total are left out and counted in `legacy_baseline_days_excluded`. Attribute `level` is `realised_incl_stored_value`, next to `sealed_days` and `period` (also shown as `days` and `window`). The comparison basis is named by `baseline` (`plain_self_consumption`), `wear_included` (`true`) and `stored_value_included` (`true`). The daily reconciliation against the finance day rows leaves out days without a usable row figure and reports them in `reconciliation_excluded_dates` (ISO dates, ascending, at most the 8 most recent) and `reconciliation_excluded_count` (the full count); `[]` / 0 when none or before the first check.
 
 `sensor.alpha_ems_net_return_after_wear` — **EUR**
 
