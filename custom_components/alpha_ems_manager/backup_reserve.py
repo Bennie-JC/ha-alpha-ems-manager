@@ -53,7 +53,7 @@ MAX_WRITES_PER_DAY: Final = 6
 MIN_WRITE_INTERVAL_S: Final = 15 * 60.0
 #: Financial raises/lowers have their own daily budget; they never consume the
 #: emergency one, and the return to the emergency level bypasses both caps.
-FINANCIAL_MAX_WRITES_PER_DAY: Final = 4
+FINANCIAL_MAX_WRITES_PER_DAY: Final = 16
 #: A financial target moves only past this band (percent points) ...
 FINANCIAL_HYSTERESIS_PCT: Final = 2
 #: While a raise is valid, a target lowering smaller than this (percent points)
@@ -109,7 +109,7 @@ WRITE_SOURCE_BY_KIND: Final = {
     KIND_FINANCIAL_REASSERT: "financial_reassert",
 }
 #: Raise writes (financial + re-assert) per day: the D-0380 figure.
-RAISE_MAX_WRITES_PER_DAY: Final = 6
+RAISE_MAX_WRITES_PER_DAY: Final = 16
 #: Detail entries of lost holds kept per day in the diagnostics summary.
 UNPROTECTED_HOLDS_MAX: Final = 10
 #: Diagnostics only (D-0314): a hold worth at least this much that was refused
@@ -1993,7 +1993,7 @@ class BackupReserveWriter:
 
         Mirrors the KIND_FINANCIAL_REASSERT cap of ``_held_back``: the released
         memory is still valid and the combined raise cap is not spent. The
-        4-cap on plan updates does not bind a restore.
+        plan-slot cap on plan updates does not bind a restore.
         """
         ledger = self._real
         return (

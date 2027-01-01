@@ -445,3 +445,11 @@ async def test_refused_window_with_non_positive_benefit(env, benefit) -> None:
     assert entry["estimated_loss_reason"] == "benefit_not_positive"
     assert entry["estimated_loss_eur"] is None
     assert block["active"] is False and block["reason"] is None
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

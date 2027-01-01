@@ -93,3 +93,11 @@ RELEASED = (frozenset(), {})
 def test_both_call_sites_agree_with_the_gate(option, used, rows, expected) -> None:
     steps, reasons = _verdicts(option, used, rows)
     assert (steps, reasons) == expected
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

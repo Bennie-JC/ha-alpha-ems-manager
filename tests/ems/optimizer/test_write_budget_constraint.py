@@ -44,7 +44,7 @@ from ..lp_scenario_helpers import STEPS_PER_DAY as N
 from ..lp_scenario_helpers import battery, make_problem
 
 NOW = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
-CAP = br.RAISE_MAX_WRITES_PER_DAY
+CAP = 6  # the pre-D-0607 raise budget, pinned by the autouse fixture below
 
 
 def _prices(peaks, mid=0.15, low=0.08, peak=0.40):
@@ -128,7 +128,7 @@ TWO_HOLD_FIXTURES = {
 }
 #: Plan slots of a financial raise when no charge lies ahead (4/day, one kept
 #: for the restore); one remaining slot means two are used.
-PLAN_SLOTS = br._financial_plan_slots(False, False)
+PLAN_SLOTS = 3  # 4 financial writes a day, one kept for the restore (pinned)
 ONE_SLOT_LEFT = PLAN_SLOTS - 1
 #: A full day ahead of the runner's own horizon (it stops at local midnight).
 RUNNER_NOW = NOW + timedelta(hours=8)
@@ -697,7 +697,7 @@ def test_night_charge_default_off_plan_is_unchanged() -> None:
     assert any(r["action"] == "hold" for r in rows)
     # A charge ahead keeps one more slot back from an intraday hold raise.
     assert br._financial_plan_slots(True, False) == PLAN_SLOTS - 1
-    for used in range(br.FINANCIAL_MAX_WRITES_PER_DAY + 1):
+    for used in range(4 + 1):
         base, result, rig = _run(problem, used, enabled=DEFAULT_WRITE_BUDGET_CONSTRAINT)
         assert result.plan is base and result.solves == rig.solves == 1
         assert result.enabled is False and result.cost_with is None
@@ -803,3 +803,18 @@ def test_night_last_slot_reserved_keeps_floors(name) -> None:  # AC-4
         lo <= s.soc_kwh <= problem.battery.capacity_kwh + 1e-6
         for s in result.plan.steps
     )
+
+
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(request, monkeypatch) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

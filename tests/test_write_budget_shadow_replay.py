@@ -15,6 +15,8 @@ from __future__ import annotations
 from datetime import timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.diagnostics import (
     WRITE_BUDGET_SHADOW_KEYS,
@@ -138,3 +140,11 @@ async def test_live_writes_and_skip_reasons_equal_run_without_shadow(
     assert env.coord.write_budget_shadow_days
     assert present == absent
     assert REFUSED in present[0][1]  # the refusal really happened
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

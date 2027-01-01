@@ -190,3 +190,11 @@ async def test_option_on_adds_nothing_and_the_other_figure_is_reported(env) -> N
         env, "cheap_written", financial_raise_min_benefit_floor=True
     )
     assert floor_on["extra_value_eur"] == 0.0
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)
