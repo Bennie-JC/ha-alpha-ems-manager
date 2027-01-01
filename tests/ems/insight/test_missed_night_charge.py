@@ -157,3 +157,20 @@ def test_real_lp_series_rows_feed_the_helper():
         out["value_eur"] <= out["naive_top_quarter_eur"] + 1e-9
         or out["missed_kwh_ac"] == 0.0
     )
+
+
+def test_module_docstring_states_definitions_and_difference_from_missed():
+    from custom_components.alpha_ems_manager.ems.insight import missed_night_charge
+
+    doc = missed_night_charge.__doc__
+    for term in (
+        "Night quarter",
+        "Later quarter",
+        "Headroom cap",
+        "Greedy match",
+        "naive_top_quarter_eur",
+        "no_later_import",
+        "ems/insight/missed.py",
+        "perfect-foresight",
+    ):
+        assert term in doc, term
