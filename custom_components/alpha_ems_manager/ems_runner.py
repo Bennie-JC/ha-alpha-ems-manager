@@ -4391,11 +4391,32 @@ def _plan_energy(plan: Any) -> dict[str, float]:
     }
 
 
+def _plan_penalty(plan: Any) -> float | None:
+    """Comfort-slack penalty (EUR) inside a plan's objective, else ``None``."""
+    if plan is None:
+        return None
+    value = getattr(getattr(plan, "breakdown", None), "penalty_eur", None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def _excl_penalty(cost: Any, penalty: float | None) -> float | None:
+    if cost is None or penalty is None:
+        return None
+    return float(cost) - penalty
+
+
 def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
     """The ``write_feasibility.lp_shadow`` block of one shadow pre-pass."""
     second = shadow.second_plan
     with_cost = shadow.cost_with if second is not None else None
     without = shadow.cost_without
+    penalty_without = _plan_penalty(baseline)
+    penalty_with = _plan_penalty(second) if with_cost is not None else None
+    excl_without = _excl_penalty(without, penalty_without)
+    excl_with = _excl_penalty(with_cost, penalty_with)
     return {
         "solves": shadow.solves,
         "forbidden_hold_quarters": shadow.forbidden_hold_quarters,
@@ -4408,6 +4429,15 @@ def _lp_shadow_record(shadow: Any, baseline: Any) -> dict[str, Any]:
         ),
         "energy_without": _plan_energy(baseline),
         "energy_with": _plan_energy(second) if with_cost is not None else None,
+        "cost_without_excl_penalty": excl_without,
+        "cost_with_excl_penalty": excl_with,
+        "cost_difference_excl_penalty": (
+            excl_with - excl_without
+            if excl_with is not None and excl_without is not None
+            else None
+        ),
+        "penalty_without": penalty_without,
+        "penalty_with": penalty_with,
     }
 
 

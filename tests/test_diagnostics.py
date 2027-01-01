@@ -6824,6 +6824,11 @@ def test_write_feasibility_lp_shadow_has_fixed_keys() -> None:
         "cost_difference": 0.25,
         "energy_without": {"charge_kwh": 1.0, "discharge_kwh": 2.0},
         "energy_with": {"charge_kwh": 1.5, "discharge_kwh": 2.5},
+        "cost_without_excl_penalty": 0.5,
+        "cost_with_excl_penalty": 0.7,
+        "cost_difference_excl_penalty": 0.2,
+        "penalty_without": 0.5,
+        "penalty_with": 0.55,
         "extra": "dropped",
     }
     coord = SimpleNamespace(ems_shadow=SimpleNamespace(write_budget_shadow=record))
@@ -6836,8 +6841,14 @@ def test_write_feasibility_lp_shadow_has_fixed_keys() -> None:
         "cost_difference",
         "energy_without",
         "energy_with",
+        "cost_without_excl_penalty",
+        "cost_with_excl_penalty",
+        "cost_difference_excl_penalty",
+        "penalty_without",
+        "penalty_with",
     }
     assert block["cost_difference"] == 0.25
+    assert block["cost_difference_excl_penalty"] == 0.2
     assert block["energy_with"]["discharge_kwh"] == 2.5
     # The coordinator's own shadow never supplies it.
     other = SimpleNamespace(write_feasibility_shadow={"lp_shadow": {"solves": 9}})

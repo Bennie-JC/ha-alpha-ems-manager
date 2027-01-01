@@ -2668,6 +2668,11 @@ _LP_SHADOW_KEYS = (
     "cost_difference",
     "energy_without",
     "energy_with",
+    "cost_without_excl_penalty",
+    "cost_with_excl_penalty",
+    "cost_difference_excl_penalty",
+    "penalty_without",
+    "penalty_with",
 )
 
 
