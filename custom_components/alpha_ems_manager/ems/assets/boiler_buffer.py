@@ -143,6 +143,10 @@ class BoilerBufferLoad:
     #: priced by the above-band mechanism rebased on this value.
     t_comfort_c: float | None = None
     comfort_penalty_eur_per_c: float = 1.0
+    #: Legionella run open: for the first ``band_release_steps`` steps the upper
+    #: band is lifted to the measured temperature (no slack, no above-band cost
+    #: for a hot tank). 0 = normal band.
+    band_release_steps: int = 0
     name: str = "boiler_buffer"
     spec: LoadSpec = field(init=False)
     cop: tuple[float, ...] = field(init=False)
@@ -184,6 +188,11 @@ class BoilerBufferLoad:
                 raise ValueError("heat_kwh_el_per_k must be > 0")
         if self.t_min_c > self.t_max_c:
             raise ValueError("t_min_c must be <= t_max_c")
+        r = self.band_release_steps
+        if isinstance(r, bool) or not isinstance(r, int) or not 0 <= r <= self.steps:
+            raise ValueError(
+                f"band_release_steps must be an integer in [0, {self.steps}], got {r!r}"
+            )
         if self.volume_l <= 0:
             raise ValueError(f"volume_l must be > 0, got {self.volume_l!r}")
         if self.power_max_kw <= 0:
@@ -296,7 +305,11 @@ class BoilerBufferLoad:
     def _above_active(self, t: int) -> bool:
         """``E[t]`` exists for steps after the legionella deadline only."""
         k = self.legionella_by_step
-        return self.above_band_factor > 0 and (k is None or t + 1 > k)
+        return (
+            self.above_band_factor > 0
+            and (k is None or t + 1 > k)
+            and t + 1 > self.band_release_steps
+        )
 
     def variables(self, n: int) -> list[str]:
         return (
@@ -371,7 +384,12 @@ class BoilerBufferLoad:
                 continue
             cols = (offset + self._temp(n, t), offset + self._slack(n, t))
             rows.append(LoadRow(cols, (1.0, 1.0), self.t_min_c, _INF))
-            rows.append(LoadRow(cols, (1.0, -1.0), -_INF, self.t_max_c))
+            upper = (
+                max(self.t_max_c, self.start_temp_c)
+                if self.band_release_steps > 0 and t <= self.band_release_steps
+                else self.t_max_c
+            )
+            rows.append(LoadRow(cols, (1.0, -1.0), -_INF, upper))
             if self.t_comfort_c is not None:
                 # Soft comfort target: T + s_comfort >= t_comfort.
                 rows.append(
