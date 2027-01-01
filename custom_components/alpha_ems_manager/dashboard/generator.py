@@ -1139,17 +1139,23 @@ def _six_figures_card(entity: str, t: TitleLookup) -> dict[str, Any]:
 
 
 #: Missing finance days line (no title, so an empty render shows no text): the
-#: ISO dates of ``missing_days`` as dd-mm, joined with commas and "and", plus
-#: "and N others" when ``missing_days_total`` exceeds the listed dates.
+#: ISO dates of ``missing_days`` (no row) and ``unfigured_days`` (row without a
+#: figure), merged, de-duplicated and sorted, as dd-mm joined with commas and
+#: "and", plus "and N others" when the two totals exceed the listed dates.
 _MISSING_DAYS_LINE = (
-    "{%- set d = state_attr('@E@', 'missing_days') -%}"
-    "{%- set n = state_attr('@E@', 'missing_days_total') -%}"
-    "{%- if d is iterable and d is not string and d | length > 0 -%}"
+    "{%- set a = state_attr('@E@', 'missing_days') -%}"
+    "{%- set b = state_attr('@E@', 'unfigured_days') -%}"
+    "{%- set a = a if a is iterable and a is not string else [] -%}"
+    "{%- set b = b if b is iterable and b is not string else [] -%}"
+    "{%- set d = (a | list + b | list) | map('string') | unique | sort | list -%}"
+    "{%- set n = (state_attr('@E@', 'missing_days_total') | int(0))"
+    " + (state_attr('@E@', 'unfigured_days_total') | int(0)) -%}"
+    "{%- if d | length > 0 -%}"
     "{%- set ns = namespace(l=[]) -%}"
     "{%- for x in d -%}"
-    "{%- set ns.l = ns.l + [(x | string)[8:10] ~ '-' ~ (x | string)[5:7]] -%}"
+    "{%- set ns.l = ns.l + [x[8:10] ~ '-' ~ x[5:7]] -%}"
     "{%- endfor -%}"
-    "{%- set extra = (n | int(0)) - (d | length) -%}"
+    "{%- set extra = n - (d | length) -%}"
     "{%- if extra > 0 -%}"
     "{%- set s = ns.l | join(', ') ~ ' @AND@ ' ~ extra ~ ' @OTHERS@' -%}"
     "{%- elif ns.l | length > 1 -%}"
@@ -1164,8 +1170,9 @@ _MISSING_DAYS_LINE = (
 def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
     """Conditional markdown line naming the days without a finance row.
 
-    The card is hidden while ``missing_days_total`` is 0; the template also
-    renders empty for an empty or missing list.
+    The card is hidden while both ``missing_days_total`` and
+    ``unfigured_days_total`` are 0; the template also renders empty for empty or
+    missing lists.
     """
     content = _fill(
         _MISSING_DAYS_LINE,
@@ -1180,10 +1187,16 @@ def _missing_days_card(entity: str, t: TitleLookup) -> dict[str, Any]:
         "type": "conditional",
         "conditions": [
             {
-                "condition": "numeric_state",
-                "entity": entity,
-                "attribute": "missing_days_total",
-                "above": 0,
+                "condition": "or",
+                "conditions": [
+                    {
+                        "condition": "numeric_state",
+                        "entity": entity,
+                        "attribute": attribute,
+                        "above": 0,
+                    }
+                    for attribute in ("missing_days_total", "unfigured_days_total")
+                ],
             }
         ],
         "card": {"type": "markdown", "content": content},

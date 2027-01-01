@@ -2040,22 +2040,32 @@ views:
     cards:
     - type: conditional
       conditions:
-      - condition: numeric_state
-        entity: sensor.alpha_ems_net_return_after_wear
-        attribute: missing_days_total
-        above: 0
+      - condition: or
+        conditions:
+        - condition: numeric_state
+          entity: sensor.alpha_ems_net_return_after_wear
+          attribute: missing_days_total
+          above: 0
+        - condition: numeric_state
+          entity: sensor.alpha_ems_net_return_after_wear
+          attribute: unfigured_days_total
+          above: 0
       card:
         type: markdown
-        content: '{%- set d = state_attr(''sensor.alpha_ems_net_return_after_wear'',
-          ''missing_days'') -%}{%- set n = state_attr(''sensor.alpha_ems_net_return_after_wear'',
-          ''missing_days_total'') -%}{%- if d is iterable and d is not string and
-          d | length > 0 -%}{%- set ns = namespace(l=[]) -%}{%- for x in d -%}{%-
-          set ns.l = ns.l + [(x | string)[8:10] ~ ''-'' ~ (x | string)[5:7]] -%}{%-
-          endfor -%}{%- set extra = (n | int(0)) - (d | length) -%}{%- if extra >
-          0 -%}{%- set s = ns.l | join('', '') ~ '' and '' ~ extra ~ '' others'' -%}{%-
-          elif ns.l | length > 1 -%}{%- set s = ns.l[:-1] | join('', '') ~ '' and
-          '' ~ ns.l[-1] -%}{%- else -%}{%- set s = ns.l[0] -%}{%- endif -%}No day
-          figures for {{ s }}{%- endif -%}'
+        content: '{%- set a = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+          ''missing_days'') -%}{%- set b = state_attr(''sensor.alpha_ems_net_return_after_wear'',
+          ''unfigured_days'') -%}{%- set a = a if a is iterable and a is not string
+          else [] -%}{%- set b = b if b is iterable and b is not string else [] -%}{%-
+          set d = (a | list + b | list) | map(''string'') | unique | sort | list -%}{%-
+          set n = (state_attr(''sensor.alpha_ems_net_return_after_wear'', ''missing_days_total'')
+          | int(0)) + (state_attr(''sensor.alpha_ems_net_return_after_wear'', ''unfigured_days_total'')
+          | int(0)) -%}{%- if d | length > 0 -%}{%- set ns = namespace(l=[]) -%}{%-
+          for x in d -%}{%- set ns.l = ns.l + [x[8:10] ~ ''-'' ~ x[5:7]] -%}{%- endfor
+          -%}{%- set extra = n - (d | length) -%}{%- if extra > 0 -%}{%- set s = ns.l
+          | join('', '') ~ '' and '' ~ extra ~ '' others'' -%}{%- elif ns.l | length
+          > 1 -%}{%- set s = ns.l[:-1] | join('', '') ~ '' and '' ~ ns.l[-1] -%}{%-
+          else -%}{%- set s = ns.l[0] -%}{%- endif -%}No day figures for {{ s }}{%-
+          endif -%}'
   - type: grid
     cards:
     - type: markdown

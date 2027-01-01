@@ -395,6 +395,27 @@ def test_sensor_missing_days_matches_diagnostics_block() -> None:
     assert attrs["missing_days_total"] == len(block["missing_days"])
 
 
+def test_sensor_unfigured_days_lists_rows_without_a_figure() -> None:
+    from custom_components.alpha_ems_manager import sensor
+    from tests.test_diagnostics import _finance_row
+
+    rows = [_finance_row(f"2026-12-{d:02d}", "v1", 1.0) for d in range(1, 12)]
+    for row in rows[:10]:
+        row["actual_net_cost_eur"] = None
+    attrs = sensor._net_return_after_wear_attributes(_coord(rows))
+    assert attrs["unfigured_days_total"] == 10
+    assert attrs["unfigured_days"] == [f"2026-12-{d:02d}" for d in range(3, 11)]
+    assert attrs["missing_days"] == [] and attrs["missing_days_total"] == 0
+
+
+def test_sensor_unfigured_days_without_store_is_empty() -> None:
+    from custom_components.alpha_ems_manager import sensor
+
+    attrs = sensor._net_return_after_wear_attributes(SimpleNamespace())
+    assert attrs["unfigured_days"] == []
+    assert attrs["unfigured_days_total"] == 0
+
+
 def test_sensor_missing_days_without_store_is_empty() -> None:
     from custom_components.alpha_ems_manager import sensor
 

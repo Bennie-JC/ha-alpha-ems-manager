@@ -127,13 +127,14 @@ def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
     assert attrs["unavailable_reason"] is None
     # ``<scope>_regimes`` lists (at most two regime names) are intentional since
     # a0a1ff7 (#5013) and are allowed the same way as in test_six_figures_publish.
-    # ``missing_days`` (a capped list of dates, #5547) feeds the missing-days card.
+    # ``missing_days`` and ``unfigured_days`` (capped date lists, #5547) feed the
+    # missing-days card.
     assert not [
         k
         for k, v in attrs.items()
         if isinstance(v, (dict, list))
         and not k.endswith("_regimes")
-        and k != "missing_days"
+        and k not in ("missing_days", "unfigured_days")
     ]
 
 
