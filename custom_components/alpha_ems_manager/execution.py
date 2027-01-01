@@ -1904,6 +1904,104 @@ def admit_published_open_row(
     )
 
 
+def admit_campaign_boundary_open_row(
+    current: AdmittedPlan | None,
+    previous_ends_at: datetime | None,
+    campaign_end_at: datetime | None,
+    lp_row: Any,
+    targets: Any,
+    now: datetime,
+    *,
+    executable_intents: frozenset[str] = frozenset({EXECUTION_INTENT_GRID_CHARGE}),
+    frozen_remaining_kwh: float | None = None,
+    max_gap_s: float = 75.0,
+) -> AdmittedPlan | None:
+    """Return one open grid_charge plan for a quarter a campaign just handed over.
+
+    Option ``open_row_after_campaign_boundary``: a campaign that ended on this
+    quarter boundary leaves the frozen schedule without a row for the running
+    quarter, and the publication that describes it may not exist yet (Stage A's
+    horizon starts one step ahead). Guards, all required:
+
+    * the campaign ended within ``max_gap_s`` after this quarter's start;
+    * the previous schedule (when there was one) ended exactly at this quarter's
+      start;
+    * no executable row of ``current`` covers ``now``.
+
+    The source is the published executable grid_charge target when there is one,
+    else ``lp_row`` (an LP plan row with a positive charge covering ``now``).
+    ``None`` refuses. The SoC headroom check stays with the start path.
+    """
+    quarter_start = containing_quarter_start(now)
+    if campaign_end_at is None:
+        return None
+    if not 0.0 <= (campaign_end_at - quarter_start).total_seconds() <= max_gap_s:
+        return None
+    if previous_ends_at is not None and previous_ends_at != quarter_start:
+        return None
+    if current is not None:
+        covering_row = current.row_covering(now)
+        if covering_row is not None and covering_row.executable:
+            return None
+    if EXECUTION_INTENT_GRID_CHARGE not in executable_intents:
+        return None
+    published = admit_published_open_row(
+        None,
+        targets,
+        now,
+        executable_intents=executable_intents,
+        frozen_remaining_kwh=frozen_remaining_kwh,
+    )
+    if published is not None:
+        return published
+    if (
+        lp_row is None
+        or lp_row.action != ACTION_CHARGE
+        or lp_row.not_executable is not None
+        or not lp_row.start <= now < lp_row.end
+        or lp_row.battery_kwh <= 0.0
+    ):
+        return None
+    row = QuarterRow(
+        start=lp_row.start,
+        end=lp_row.end,
+        battery_kwh=lp_row.battery_kwh,
+        grid_authorised_kwh=lp_row.grid_authorised_kwh,
+        grid_export_target_kwh=lp_row.grid_export_target_kwh,
+        grid_export_caused_kwh=lp_row.grid_export_caused_kwh,
+        desired_grid_kw=lp_row.desired_grid_kw,
+    )
+    plan_id = f"lp-boundary-{lp_row.start.isoformat()}"
+    target = Target(
+        plan_id=plan_id,
+        revision=0,
+        intent=EXECUTION_INTENT_GRID_CHARGE,
+        purpose=EXECUTION_INTENT_GRID_CHARGE,
+        compelled_kwh=None,
+        window_start=row.start,
+        window_end=row.end,
+        issued_at=now,
+        stale_after=None,
+        battery_target_kwh=row.battery_kwh,
+        grid_target_kwh=None,
+        average_power_kw=row.desired_grid_kw,
+        first_power_kw=row.desired_grid_kw,
+        reserve_floor_kwh=0.0,
+        desired_grid_kw=row.desired_grid_kw,
+        quarter_schedule=(row,),
+        # A charge row needs a purchase class to start; the LP marks a row that
+        # restores the reserve, every other planned grid charge is a trade.
+        purchase_reason=str(
+            PurchaseClass.RESERVE_RECOVERY
+            if getattr(lp_row, "recovery", False)
+            else PurchaseClass.FINANCIAL
+        ),
+    )
+    return admit_plan(
+        target, run=None, now=now, frozen_remaining_kwh=frozen_remaining_kwh
+    )
+
+
 def admit_quarter(
     row: QuarterRow,
     *,
