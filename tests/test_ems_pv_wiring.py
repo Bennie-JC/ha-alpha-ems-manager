@@ -471,3 +471,24 @@ def test_extended_pv_flagged_reports_the_append():
     assert ems_runner._extended_pv_flagged(base, view, NOW)[1] is True
     assert ems_runner._extended_pv_flagged(base, _view(), NOW) == (base, False)
     assert ems_runner._extended_pv_flagged(None, view, NOW) == (None, False)
+
+
+def _outlook_load_kwh(net_load) -> float:
+    view = dataclasses.replace(
+        _view(), pv_forecasts={**_view().pv_forecasts, DAY2: _day2()}
+    )
+    coord = _coordinator()
+    cfg = dict(ems_runner_config())
+    if net_load is not None:
+        cfg["terminal_outlook_net_load"] = net_load
+    coord.config = SimpleNamespace(**cfg)
+    coord.entry = SimpleNamespace(data={}, options={"horizon_extended_enabled": False})
+    snap = ems_runner.snapshot_from_refresh(coord, NOW, view)
+    return snap.later_outlook.expected_load_kwh
+
+
+def test_net_load_option_reaches_the_outlook_through_the_snapshot():
+    total = _outlook_load_kwh(None)
+    assert _outlook_load_kwh(False) == total
+    net = _outlook_load_kwh(True)
+    assert net < total

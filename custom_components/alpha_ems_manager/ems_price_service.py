@@ -349,6 +349,9 @@ class PriceService:
                 f"{h.source}: {h.last_failure_reason}" for h in self.source_health
             )
             self._add_event(now, EVENT_ALL_DOWN, None, self._active, reasons)
+            _LOGGER.warning(
+                "All price sources are down: %s", self._safe_reason(reasons)
+            )
         if down:
             self._all_down = True
         return down

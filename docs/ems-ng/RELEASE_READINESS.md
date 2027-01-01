@@ -122,6 +122,13 @@ The sensors show correct values, not only that they exist. Evidence: the
 dashboard e2e value checks (`value_problems` in
 `scripts/dashboard_e2e/expect.py`) and `tests/test_expectation_sensors.py`.
 
+Expected unknown values: an unknown state passes when it carries one of two
+agreed reasons. The forecast reliability sensor (`forecast_reliability`) with
+reason `too_few_samples` (fewer measured quarters than needed), and the EV
+sensors (`ev_charge_plan`, `ev_expected_soc_at_departure`, `ev_expected_cost`,
+`expected_ev_need`) with reason `not_connected` (no car connected). Any other
+unknown, or an unknown without a reason, still fails.
+
 - Result: pass / fail
 - Sign-off (name, date):
 
@@ -149,6 +156,16 @@ Evidence: the restart-cycle result JSON (`scripts/restart_cycle/`; check it with
 
 The release workflow refuses to run when the release notes of the version lack,
 for each of gates 7 to 11, a line `Gate N: pass` or `Gate N: evidence <reference>`.
+
+## Log check
+
+Count the WARNING lines of the integration in the Home Assistant log during the
+acceptance run. An external price-source warning (for example energy-charts
+HTTP 502, 503 or 504) while the fallback source works, and that does not keep
+repeating, is not a new warning. The client logs one WARNING at the start of an
+outage episode, DEBUG while it keeps failing, and one INFO on recovery. It logs
+another WARNING when all price sources are down, or when one source has been
+down for more than 6 hours.
 
 ## Diagnostics keys the gates read
 

@@ -137,7 +137,7 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
     )
     built = SimpleNamespace(
         reason=ems_runner.OK,
-        inputs=SimpleNamespace(problem=None),
+        inputs=SimpleNamespace(problem=SimpleNamespace(steps=4, step_h=0.25)),
         netting=None,
         device_build_failed=(),
     )

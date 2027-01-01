@@ -3207,6 +3207,71 @@ async def test_options_advanced_hold_value_cumulative_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored",
+    [{}, {"terminal_outlook_net_load": None}, {"terminal_outlook_net_load": True}],
+)
+async def test_options_advanced_terminal_outlook_net_load_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "terminal_outlook_net_load")
+    expected = stored.get("terminal_outlook_net_load") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["terminal_outlook_net_load"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"terminal_outlook_net_load": not expected}
+    )
+    assert setup_integration.options["terminal_outlook_net_load"] is (not expected)
+
+
+@pytest.mark.parametrize(
+    "stored", [{}, {"terminal_daytype_shadow": None}, {"terminal_daytype_shadow": True}]
+)
+async def test_options_advanced_terminal_daytype_shadow_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "terminal_daytype_shadow")
+    expected = stored.get("terminal_daytype_shadow") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["terminal_daytype_shadow"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"terminal_daytype_shadow": not expected}
+    )
+    assert setup_integration.options["terminal_daytype_shadow"] is (not expected)
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"tolerate_role_gaps": None}, {"tolerate_role_gaps": True}]
 )
 async def test_options_advanced_tolerate_role_gaps_serialises_and_submits(
@@ -3995,6 +4060,35 @@ async def test_execution_open_row_refresh_defaults_off_and_round_trips(
         assert setup_integration.options["execution_open_row_refresh"] is value
         cfg = SourceConfig.from_entry(setup_integration)
         assert cfg.execution_open_row_refresh is value
+
+
+async def test_open_row_after_campaign_boundary_defaults_off_and_round_trips(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Absent equals False; a default load writes no key; the form saves it."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    key = "open_row_after_campaign_boundary"
+    options = {k: v for k, v in setup_integration.options.items() if k != key}
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    absent = SourceConfig.from_entry(setup_integration)
+    assert absent.open_row_after_campaign_boundary is False
+    assert key not in setup_integration.options
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, key: False}
+    )
+    assert SourceConfig.from_entry(setup_integration) == absent
+
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults[key] is False
+    result = await hass.config_entries.options.async_configure(page["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[key] is False
 
 
 async def test_plan_quarter_start_soc_anchor_defaults_off_and_round_trips(

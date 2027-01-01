@@ -821,3 +821,12 @@ def test_terminal_detail_is_shadow_only_and_reproduces_the_plan_figures(monkeypa
         breakdown["import_eur"] + breakdown["export_eur"] + breakdown["wear_eur"]
     )
     assert detail["slopes_eur_kwh"][0] == full.insight.plan_terminal_slope_eur_kwh
+    for key in (
+        "daytype_proxy",
+        "daytype_target",
+        "shadow_slope_eur_kwh",
+        "shadow_slope_delta_eur_kwh",
+        "shadow_value_delta_eur",
+        "shadow_reason",
+    ):
+        assert key in detail and detail[key] is None
