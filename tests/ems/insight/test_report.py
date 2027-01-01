@@ -621,7 +621,12 @@ def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
             ("breakpoints_kwh", (2.0, float("nan"))),
             ("binding_segment", 1),
             ("x_kwh", float("inf")),
-            ("terminal_basis", "horizon_tail"),
+            ("terminal_basis", "conservative_outlook"),
+            ("outlook_price_eur_kwh", 0.4),
+            ("outlook_p25_eur_kwh", 0.2),
+            ("trailing_mean_eur_kwh", 0.3),
+            ("clamp_eur_kwh", 0.2),
+            ("clamp_binding", "p25"),
         ),
         plan_objective_breakdown=(("import_eur", 1.5), ("eta_discharge", None)),
     )
@@ -631,7 +636,12 @@ def test_shadow_blocks_are_published_as_finite_numbers_or_none() -> None:
         "breakpoints_kwh": [2.0, None],
         "binding_segment": 1.0,
         "x_kwh": None,
-        "terminal_basis": "horizon_tail",
+        "terminal_basis": "conservative_outlook",
+        "outlook_price_eur_kwh": 0.4,
+        "outlook_p25_eur_kwh": 0.2,
+        "trailing_mean_eur_kwh": 0.3,
+        "clamp_eur_kwh": 0.2,
+        "clamp_binding": "p25",
     }
     assert out["plan_objective_breakdown"] == {
         "import_eur": 1.5,

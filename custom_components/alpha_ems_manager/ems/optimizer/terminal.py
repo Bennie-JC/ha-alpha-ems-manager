@@ -154,17 +154,17 @@ def terminal_from_outlook(
     )
 
 
-def conservative_import_price(
+def conservative_clamp_detail(
     later_import_eur_kwh: Sequence[float],
     trailing_import_eur_kwh: Sequence[float],
     quantile: float = 0.25,
-) -> float:
-    """Capped import price behind the first terminal slope.
+) -> tuple[float, float, float, float, str]:
+    """Inputs of ``conservative_import_price`` (diagnostics, read-only).
 
-    ``min(q(later), mean(trailing))``: the nearest-rank quantile (default the
-    25th percentile) of the later import prices, limited by the mean import
-    price of the trailing window. Stored energy is never valued above what it
-    can realistically avoid. Both inputs must be non-empty and finite.
+    Returns ``(outlook_mean, outlook_p25, trailing_mean, clamp_eur_kwh,
+    binding)``. ``outlook_p25`` is the nearest-rank ``quantile`` of the later
+    prices, ``clamp_eur_kwh = min(p25, trailing_mean)`` and ``binding`` says
+    which bound is the lower one: ``p25``, ``mean`` or ``tie`` (equal).
     """
     if not (math.isfinite(quantile) and 0 < quantile <= 1):
         raise ValueError("quantile must be finite and in (0, 1]")
@@ -179,7 +179,31 @@ def conservative_import_price(
     rank = max(1, math.ceil(round(quantile * len(ranked), 9)))
     q_price = ranked[rank - 1]
     mean = math.fsum(trailing_import_eur_kwh) / len(trailing_import_eur_kwh)
-    return min(q_price, mean)
+    outlook_mean = math.fsum(later_import_eur_kwh) / len(later_import_eur_kwh)
+    if q_price < mean:
+        binding = "p25"
+    elif mean < q_price:
+        binding = "mean"
+    else:
+        binding = "tie"
+    return (outlook_mean, q_price, mean, min(q_price, mean), binding)
+
+
+def conservative_import_price(
+    later_import_eur_kwh: Sequence[float],
+    trailing_import_eur_kwh: Sequence[float],
+    quantile: float = 0.25,
+) -> float:
+    """Capped import price behind the first terminal slope.
+
+    ``min(q(later), mean(trailing))``: the nearest-rank quantile (default the
+    25th percentile) of the later import prices, limited by the mean import
+    price of the trailing window. Stored energy is never valued above what it
+    can realistically avoid. Both inputs must be non-empty and finite.
+    """
+    return conservative_clamp_detail(
+        later_import_eur_kwh, trailing_import_eur_kwh, quantile
+    )[3]
 
 
 def _validate(

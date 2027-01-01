@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
     EfficiencyBand,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.insight.snapshot import terminal_detail
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 
@@ -538,3 +539,57 @@ def test_net_load_lowers_the_first_breakpoint_below_usable():
     assert net.breakpoints_kwh[0] == pytest.approx(
         3.0 / battery.nominal_efficiencies()[1]
     )
+
+
+def _flat_outlook(imp: float | list[float], load: float = 1.0) -> b.LaterOutlook:
+    prices = tuple(imp) if isinstance(imp, list) else (imp,) * 96
+    return b.LaterOutlook(prices, (0.05,) * len(prices), load, 0.0)
+
+
+def _detail(snap):
+    p = _problem(snap)
+    return p, terminal_detail(
+        p.terminal, 1.0, 0.0, p.terminal_basis, p.terminal_outlook
+    )
+
+
+@pytest.mark.parametrize(
+    ("outlook_price", "binding", "clamp"),
+    [(0.20, "p25", 0.20), (0.50, "mean", 0.30), (0.30, "tie", 0.30)],
+)
+def test_outlook_price_and_clamp_binding(outlook_price, binding, clamp):
+    """AC-1/AC-2/AC-3: trailing mean is 0.30; the lower bound is named."""
+    p, det = _detail(_snap(later_outlook=_flat_outlook(outlook_price)))
+    d = dict(det)
+    assert p.terminal_basis == "conservative_outlook"
+    assert d["outlook_price_eur_kwh"] == pytest.approx(outlook_price)
+    assert d["outlook_p25_eur_kwh"] == pytest.approx(outlook_price)
+    assert d["trailing_mean_eur_kwh"] == pytest.approx(0.30)
+    assert d["clamp_eur_kwh"] == pytest.approx(clamp)
+    assert d["clamp_binding"] == binding
+    # The top slope is built from the clamp: slope = clamp x eta_d - wear.
+    eta_d = p.battery.nominal_efficiencies()[1]
+    wear = p.battery.wear_eur_per_dc_kwh
+    assert p.terminal.slopes_eur_kwh[0] == pytest.approx(clamp * eta_d - wear)
+
+
+def test_outlook_detail_is_null_on_other_paths():
+    for kw in ({}, {"terminal_enabled": False}, {"tariffs_confirmed": False}):
+        p, det = _detail(_snap(**kw))
+        assert p.terminal_outlook is None
+        if det is not None:
+            d = dict(det)
+            for key in (
+                "outlook_price_eur_kwh",
+                "outlook_p25_eur_kwh",
+                "trailing_mean_eur_kwh",
+                "clamp_eur_kwh",
+                "clamp_binding",
+            ):
+                assert d[key] is None
+
+
+def test_digest_unchanged_by_terminal_outlook_detail():
+    a = b.build_problem_inputs(_snap(later_outlook=_flat_outlook(0.20))).inputs
+    c = b.build_problem_inputs(_snap()).inputs
+    assert a.price_set_id == c.price_set_id

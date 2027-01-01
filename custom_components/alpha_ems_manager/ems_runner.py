@@ -5858,6 +5858,7 @@ class ShadowRunner:
                     else problem.terminal.slopes_eur_kwh[0]
                 ),
                 terminal_basis=problem.terminal_basis,
+                terminal_outlook=problem.terminal_outlook,
                 horizon_limit_reason=problem.horizon_limit_reason,
                 day2_pv_used=problem.day2_pv_used,
                 recovery=recovery_ctx,

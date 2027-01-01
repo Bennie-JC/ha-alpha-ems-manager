@@ -20,6 +20,7 @@ from .terminal_share import (
 from .value_labels import VALUE_LABELS
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
+CLAMP_BINDINGS = frozenset({"p25", "mean", "tie", "none"})
 TERMINAL_BASES = frozenset(
     {
         "conservative_outlook",
@@ -101,7 +102,9 @@ def _detail(value: Any) -> dict[str, Any] | None:
         if isinstance(item, tuple):
             out[name] = [_num(v) for v in item]
         elif isinstance(item, str):
-            out[name] = _enum(item, TERMINAL_BASES)
+            out[name] = _enum(
+                item, CLAMP_BINDINGS if name == "clamp_binding" else TERMINAL_BASES
+            )
         else:
             out[name] = _num(item)
     return out

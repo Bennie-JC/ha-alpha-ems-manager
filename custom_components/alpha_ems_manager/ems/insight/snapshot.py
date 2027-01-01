@@ -93,12 +93,15 @@ def terminal_detail(
     soc_end_kwh: Any,
     soc_lo_kwh: Any,
     basis: str | None,
+    outlook: Any = None,
 ) -> tuple[tuple[str, Any], ...] | None:
     """Building blocks of the terminal value ``min_i(a_i + s_i * x)`` (shadow).
 
     ``x = soc_end - soc_lo`` (unclamped, as in the LP segment rows).
     ``binding_segment`` is the index of the minimising
-    segment. Read-only; ``None`` without a terminal value.
+    segment. ``outlook`` is the conservative-outlook price detail (mean, p25,
+    trailing mean, clamp, binding) or ``None`` on other paths. Read-only;
+    ``None`` without a terminal value.
     """
     if terminal is None:
         return None
@@ -110,6 +113,7 @@ def terminal_detail(
     if x is not None and slopes:
         values = [a + s * x for a, s in zip(intercepts, slopes, strict=True)]
         binding = values.index(min(values))
+    ol = outlook if isinstance(outlook, tuple) and len(outlook) == 5 else None
     return (
         ("soc_end_kwh", end),
         ("soc_lo_kwh", lo),
@@ -120,6 +124,11 @@ def terminal_detail(
         ("intercepts_eur", intercepts),
         ("binding_segment", binding),
         ("terminal_basis", basis),
+        ("outlook_price_eur_kwh", None if ol is None else _finite(ol[0])),
+        ("outlook_p25_eur_kwh", None if ol is None else _finite(ol[1])),
+        ("trailing_mean_eur_kwh", None if ol is None else _finite(ol[2])),
+        ("clamp_eur_kwh", None if ol is None else _finite(ol[3])),
+        ("clamp_binding", None if ol is None else ol[4]),
     )
 
 
@@ -189,6 +198,7 @@ def build_snapshot(
     soc_revaluation_year_eur: float | None = None,
     terminal_slope_eur_kwh: float | None = None,
     terminal_basis: str | None = None,
+    terminal_outlook: Any = None,
     horizon_limit_reason: str | None = None,
     day2_pv_used: bool | None = None,
     recovery: RecoveryContext | None = None,
@@ -289,7 +299,11 @@ def build_snapshot(
             terminal_slope_eur_kwh, wear_eur_per_dc_kwh, eta_discharge
         ),
         plan_terminal_detail=terminal_detail(
-            terminal, result.end_soc_kwh, soc_lo_kwh, terminal_basis
+            terminal,
+            result.end_soc_kwh,
+            soc_lo_kwh,
+            terminal_basis,
+            terminal_outlook,
         ),
         plan_objective_breakdown=objective_breakdown(
             result, eta_discharge, wear_eur_per_dc_kwh
