@@ -786,6 +786,11 @@ EXPECTED_EMPTY_REASONS: dict[str, frozenset[str]] = {
     # Boiler plan: an empty plan (``not_planned``) or planning off
     # (``not_configured``) is normal; the other boiler reasons are faults.
     "boiler_plan": frozenset({REASON_NOT_PLANNED, REASON_NOT_CONFIGURED}),
+    # Forecast reliability: too little history or no challenger forecast yet
+    # is normal; every other reason stays a fault.
+    "forecast_reliability": frozenset(
+        {REASON_TOO_FEW_SAMPLES, REASON_NO_CHALLENGER_FORECAST}
+    ),
     "ev_expected": frozenset(
         {
             REASON_NOT_CONNECTED,
@@ -811,6 +816,8 @@ def _empty_group(key: str) -> str | None:
         return "ev_plan"
     if key == BOILER_PLAN_KEY:
         return "boiler_plan"
+    if key == "forecast_reliability":
+        return "forecast_reliability"
     if key in EV_EXPECTED_KEYS:
         return "ev_expected"
     if key in AIRCO_EXPECTED_KEYS:

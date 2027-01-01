@@ -1334,11 +1334,12 @@ The `sensor_states` block lists every sensor of this integration whose state is 
 | `ng_destination_explanation` | `shadow_joint_pending`, `recognition_not_ok`, `no_ev_spec` | `expected_empty` |
 | `ng_destination_explanation` | `destination_explanation_missing`, `shadow_joint_failed` | `fault` |
 | Boiler plan sensor (`expected_boiler`) | `not_planned`, `not_configured` | `expected_empty` |
+| Forecast reliability sensor (`forecast_reliability`) | `too_few_samples`, `no_challenger_forecast` | `expected_empty` |
 | Boiler plan sensor | `invalid_options`, `no_temperature_signal`, `legionella_unreachable`, any other code, or no code | `fault` |
 | Every other sensor (including `boiler_legionella_next`) | any code, or no code | `fault` |
 | Any sensor | state `unavailable` | `fault` |
 
-Any code that is not listed is a `fault`. A boiler plan sensor with a failed state read also reports `not_planned` and is therefore classed `expected_empty`; the read failure is logged elsewhere and the boiler stays in shadow. The three `input_button.alphaess_helper_*` buttons are not sensors of this integration and are not listed.
+Any other reason on the forecast reliability sensor stays a `fault`. Any code that is not listed is a `fault`. A boiler plan sensor with a failed state read also reports `not_planned` and is therefore classed `expected_empty`; the read failure is logged elsewhere and the boiler stays in shadow. The three `input_button.alphaess_helper_*` buttons are not sensors of this integration and are not listed.
 
 While a payback sensor has no value because of too little history, its state stays unknown (a numeric sensor with a unit cannot show text) and it carries `history_status: insufficient_history`, `history_days_collected` (the complete days counted, equal to `sample_days`) and `history_days_needed` (the minimum, equal to `needed_days`). The same attributes appear when only `payback_seasonal_reason` is `insufficient_history`. A payback sensor with a number has none of them. The same state also adds `complete_days` (equal to `sample_days`) and `incomplete_day_details`: at most the last 31 sealed days with missing minutes, each `{date, incomplete_minutes, reason, counts_for_payback}`. `reason` is the main cause (`measurement_gap`, `before_first_refresh`, `unpriced_quarter` or `unattributed`) and `counts_for_payback` is false for every listed day. The investment card shows "x of 30 complete days" and the count per cause (display only).
 
