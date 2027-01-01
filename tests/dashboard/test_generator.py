@@ -63,7 +63,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5544: net-return card in plain Dutch (labels, euros, dates).
 #: Updated for #5545: day/month net-return cards, year statistic card.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
-FULL_HASH = "bc3b6193695026f12f12badd389513b97008db479b3f2a338e34b9965952fafa"
+#: Updated for #5547: missing finance days line next to the six-figure card.
+FULL_HASH = "f30daade08e8e4ecb6f76b4c395537f407d4e227e0914e1396b22f9a665383fa"
 
 
 class _Entry:
@@ -1409,3 +1410,75 @@ def test_battery_return_wear_card_unknown_without_reason():
 
 def test_battery_return_wear_card_absent_without_battery():
     assert _wear_card("nl", InstallationProfile(has_battery=False)) is None
+
+
+def _missing_days_text(language, days, total=None, omit=False):
+    config = build_dashboard(
+        FULL, registry_resolver(_all_present(), ENTRY_ID), language=language
+    )
+    ent = "sensor.reg_net_return_after_wear"
+    outer = next(
+        c
+        for c in _cards(config)
+        if c.get("type") == "conditional"
+        and "missing_days" in c["card"].get("content", "")
+    )
+    card = outer["card"]
+    attrs = {} if omit else {"missing_days": days, "missing_days_total": total}
+    return card, _render(card["content"], {ent: "1"}, {ent: attrs}).strip()
+
+
+@pytest.mark.parametrize(
+    ("language", "days", "total", "expected"),
+    [
+        ("nl", [], 0, ""),
+        ("nl", ["2026-12-16"], 1, "Geen dagcijfers voor 16-12"),
+        ("nl", ["2026-12-16", "2026-12-20"], 2, "Geen dagcijfers voor 16-12 en 20-12"),
+        (
+            "nl",
+            ["2026-12-16", "2026-12-17", "2026-12-20"],
+            3,
+            "Geen dagcijfers voor 16-12, 17-12 en 20-12",
+        ),
+        ("en", [], 0, ""),
+        ("en", ["2026-12-16"], 1, "No day figures for 16-12"),
+        ("en", ["2026-12-16", "2026-12-20"], 2, "No day figures for 16-12 and 20-12"),
+    ],
+)
+def test_missing_days_line(language, days, total, expected):
+    assert _missing_days_text(language, days, total)[1] == expected
+
+
+@pytest.mark.parametrize(
+    ("language", "tail"), [("nl", "en 3 andere"), ("en", "and 3 others")]
+)
+def test_missing_days_line_more_than_listed(language, tail):
+    days = [f"2026-12-{d:02d}" for d in range(1, 9)]
+    text = _missing_days_text(language, days, 11)[1]
+    assert text.endswith(tail)
+    assert "01-12, 02-12" in text and "08-12" in text
+
+
+@pytest.mark.parametrize("language", ["nl", "en"])
+def test_missing_days_line_empty_without_attribute(language):
+    card, text = _missing_days_text(language, None, omit=True)
+    assert text == ""
+    assert "title" not in card
+
+
+def test_missing_days_card_is_conditional_on_the_attribute():
+    config = _build(FULL)
+    outer = next(
+        c
+        for c in _cards(config)
+        if c.get("type") == "conditional"
+        and "missing_days" in c["card"].get("content", "")
+    )
+    assert outer["conditions"] == [
+        {
+            "condition": "numeric_state",
+            "entity": "sensor.reg_net_return_after_wear",
+            "attribute": "missing_days_total",
+            "above": 0,
+        }
+    ]
