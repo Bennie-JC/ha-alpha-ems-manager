@@ -210,6 +210,7 @@ EXTRA_FIELDS = (
     "battery_standby_kwh",
     "battery_standby_eur",
     "battery_standby_negative_net_kwh",
+    "battery_standby_negative_net_eur",
     "battery_standby_unknown_quarters",
     "battery_standby_unknown_kwh",
     "battery_standby_unknown_reason",
@@ -254,6 +255,10 @@ EXTRA_FIELDS = (
     ALLOCATION_COUNT_FIELD,
     LOSS_MEASURED_FIELD,
     LOSS_COUNT_FIELD,
+    # Modelled minus measured conversion loss and the flag for a negative measured
+    # DC-side loss; information only, ``None`` (never 0) when an input is missing.
+    "conversion_loss_gap_kwh",
+    "efficiency_above_100",
     # Idle-day measurement (see ``idle_residual``); information only.
     *IDLE_RESIDUAL_FIELDS,
     # Settled charge cycles that ended on the day (see ``cycle_detection``):
@@ -276,7 +281,7 @@ DICT_EXTRA_FIELDS = (
     "surplus_export_missed",
 )
 #: Extra fields that hold a flag (decoded as a bool, else ``None``).
-BOOL_EXTRA_FIELDS = ("end_inventory_unequal",)
+BOOL_EXTRA_FIELDS = ("end_inventory_unequal", "efficiency_above_100")
 #: Extra fields that hold a list of small dicts.
 LIST_EXTRA_FIELDS = ("cycle_details",)
 #: Extra fields that hold text; the integer counts are ``COUNT_EXTRA_FIELDS``.
@@ -312,6 +317,9 @@ REASON_ISSUED_STEP_MISSING = "issued_step_missing"
 #: Extras that carry no ``no_input`` reason when absent (a ``None`` is simply old).
 _NO_REASON_EXTRAS = (
     "battery_standby_negative_net_kwh",  # information only, None is normal
+    "battery_standby_negative_net_eur",
+    "conversion_loss_gap_kwh",  # information only, None without both inputs
+    "efficiency_above_100",
     "battery_standby_unknown_quarters",
     "battery_standby_unknown_kwh",
     "battery_standby_unknown_reason",
@@ -340,6 +348,7 @@ _NO_REASON_EXTRAS = (
     "battery_standby_kwh",
     "battery_standby_eur",
     "battery_standby_negative_net_kwh",
+    "battery_standby_negative_net_eur",
     "battery_standby_unknown_quarters",
     "battery_standby_unknown_kwh",
     "battery_standby_unknown_reason",
@@ -432,6 +441,8 @@ class FinanceDay:
     #: raw value kept here. Quarters without battery flow data are not in the
     #: sum: their count, the gap (kWh, ``None`` when unknown) and a reason.
     battery_standby_negative_net_kwh: float | None = None
+    #: EUR of that raw negative net (each quarter at its own price).
+    battery_standby_negative_net_eur: float | None = None
     battery_standby_unknown_quarters: int | None = None
     battery_standby_unknown_kwh: float | None = None
     battery_standby_unknown_reason: str | None = None
@@ -528,6 +539,10 @@ class FinanceDay:
     #: Measured DC-side loss of the day and its quarter count (additive).
     loss_dc_kwh_measured: float | None = None
     loss_quarters_recorded: int | None = None
+    #: Modelled ``conversion_loss_kwh`` minus measured ``loss_dc_kwh_measured``, and
+    #: true when the measured DC-side loss is negative. Information only.
+    conversion_loss_gap_kwh: float | None = None
+    efficiency_above_100: bool | None = None
     #: Idle-day residual (``idle_residual``): EUR and kWh, ``None`` with a reason.
     idle_residual_eur: float | None = None
     idle_residual_kwh: float | None = None
@@ -1009,6 +1024,7 @@ def build_day_row(
     battery_standby_kwh: float | None = None,
     battery_standby_eur: float | None = None,
     battery_standby_negative_net_kwh: float | None = None,
+    battery_standby_negative_net_eur: float | None = None,
     battery_standby_unknown_quarters: int | None = None,
     battery_standby_unknown_kwh: float | None = None,
     battery_standby_unknown_reason: str | None = None,
@@ -1119,6 +1135,7 @@ def build_day_row(
         "battery_standby_kwh": _finite(battery_standby_kwh),
         "battery_standby_eur": _finite(battery_standby_eur),
         "battery_standby_negative_net_kwh": _finite(battery_standby_negative_net_kwh),
+        "battery_standby_negative_net_eur": _finite(battery_standby_negative_net_eur),
         "battery_standby_unknown_quarters": (
             battery_standby_unknown_quarters
             if isinstance(battery_standby_unknown_quarters, int)
@@ -1206,6 +1223,16 @@ def build_day_row(
         (flows or {}).get("estimated_quarters"),
         extras["battery_standby_eur"],
         extras["meter_basis_diff_kwh"],
+    )
+    measured_loss = extras[LOSS_MEASURED_FIELD]
+    modelled_loss = extras["conversion_loss_kwh"]
+    extras["conversion_loss_gap_kwh"] = (
+        None
+        if measured_loss is None or modelled_loss is None
+        else round(modelled_loss - measured_loss, 6)
+    )
+    extras["efficiency_above_100"] = (
+        None if measured_loss is None else measured_loss < 0
     )
     extras["idle_residual_eur"] = idle_eur
     extras["idle_residual_kwh"] = idle_kwh

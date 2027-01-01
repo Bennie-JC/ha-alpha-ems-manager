@@ -31,6 +31,7 @@ QUARTER_KEYS = {
     "not_executable",
 }
 PLAN_ROW_KEYS = {"start", "action", "battery_kw", "import_price", "export_price"}
+PLAN_ROW_EVIDENCE_KEYS = {"clamp_reason", "battery_kwh_unclamped"}  # #5536
 
 
 def _quarters(n, tag="x", reason=None):
@@ -146,7 +147,10 @@ def test_ac3_rows_capped_and_exact_keys():
     log.record(NOW, _targets(PLAN_ROWS_LIMIT + 20), _rows(PLAN_ROWS_LIMIT + 20))
     data = log.as_dict()
     assert len(data["plan_rows"]) == PLAN_ROWS_LIMIT
-    assert all(set(r) == PLAN_ROW_KEYS for r in data["plan_rows"])
+    assert all(
+        PLAN_ROW_KEYS <= set(r) <= PLAN_ROW_KEYS | PLAN_ROW_EVIDENCE_KEYS
+        for r in data["plan_rows"]
+    )
     target = data["publications"][0]["targets"][0]
     assert set(target) == TARGET_KEYS
     assert len(target["quarters"]) == PLAN_ROWS_LIMIT

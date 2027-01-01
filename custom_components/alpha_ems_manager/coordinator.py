@@ -1665,7 +1665,8 @@ def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
 
     ``battery_standby_kwh`` is the net charge minus discharge, never negative:
     a negative net is clamped to ``0.0`` (and ``eur`` with it) and the raw value
-    is kept in ``battery_standby_negative_net_kwh``. ``None`` (never 0) when no
+    is kept in ``battery_standby_negative_net_kwh`` and its EUR in
+    ``battery_standby_negative_net_eur``. ``None`` (never 0) when no
     quarter contributes; ``eur`` is ``None`` when any contributing quarter has
     no price. Information only; never raises.
     """
@@ -1673,6 +1674,7 @@ def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
         "battery_standby_kwh": None,
         "battery_standby_eur": None,
         "battery_standby_negative_net_kwh": None,
+        "battery_standby_negative_net_eur": None,
         "battery_standby_unknown_quarters": None,
         "battery_standby_unknown_kwh": None,
         "battery_standby_unknown_reason": None,
@@ -1739,6 +1741,7 @@ def _day_battery_standby_fields(sections: Any) -> dict[str, Any]:
         return out
     if kwh < 0:
         out["battery_standby_negative_net_kwh"] = kwh
+        out["battery_standby_negative_net_eur"] = eur
         kwh = 0.0
         eur = None if eur is None else 0.0
     out["battery_standby_kwh"] = kwh
