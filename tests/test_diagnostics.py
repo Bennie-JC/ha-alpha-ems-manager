@@ -5835,7 +5835,8 @@ def test_diagnostics_finance_days_hold_charge_from_evidence_store() -> None:
             "quarters": {
                 "04:30": {"planned_action": "hold", "measured_battery_kwh": 0.51}
             }
-        }
+        },
+        "execution": {"quarters": {"04:30": {"execution_gap": "hold_leak"}}},
     }
 
     class _Evidence:
@@ -5849,7 +5850,7 @@ def test_diagnostics_finance_days_hold_charge_from_evidence_store() -> None:
                 raise RuntimeError("boom")
             return sections if day == "2026-12-10" else None
 
-    def codes(evidence):
+    def unclassified(evidence):
         block = _finance_days_block(
             SimpleNamespace(
                 finance_day_store=_FakeFinanceStore(rows), evidence_store=evidence
@@ -5859,9 +5860,14 @@ def test_diagnostics_finance_days_hold_charge_from_evidence_store() -> None:
             c
             for c in block["recurring_faults"]["causes"]
             if c["cause"] == "unclassified"
-        )["reason_codes"]
+        )
+
+    def codes(evidence):
+        return unclassified(evidence)["reason_codes"]
 
     ev = _Evidence()
+    assert unclassified(ev)["gap_code_counts"] == {"hold_leak": 1}
+    assert "gap_code_counts" not in unclassified(_Evidence(fail=True))
     assert codes(ev) == {"charge_while_plan_hold": 1, "no_cause_recorded": 1}
     assert set(ev.calls) == {"2026-12-09", "2026-12-10"}
     assert codes(_Evidence(fail=True)) == {"no_cause_recorded": 2}

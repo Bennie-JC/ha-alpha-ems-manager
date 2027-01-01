@@ -202,6 +202,7 @@ from .ems.insight.practice_evidence import (
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import (
     charge_while_hold_quarters,
+    execution_gap_code_counts,
     recurring_faults,
 )
 from .ems.insight.regret_attribution import SECTION_ATTRIBUTION
@@ -4364,14 +4365,22 @@ def _finance_days_block(coordinator: Any) -> dict[str, Any]:
             if isinstance(drow, dict) and isinstance(drow.get("gap_counts"), dict):
                 gaps_by_day[str(drow.get("date"))] = drow["gap_counts"]
     hold_charge_by_day: dict[str, int] = {}
+    gap_codes_by_day: dict[str, dict[str, int]] = {}
     with contextlib.suppress(Exception):
         evidence = coordinator.evidence_store
         for d in decoded:
-            n = charge_while_hold_quarters(evidence.get_day(d.date))
+            sections = evidence.get_day(d.date)
+            n = charge_while_hold_quarters(sections)
             if n:
                 hold_charge_by_day[d.date] = n
+            codes = execution_gap_code_counts(sections)
+            if codes:
+                gap_codes_by_day[d.date] = codes
     block["recurring_faults"] = recurring_faults(
-        decoded, gaps_by_day=gaps_by_day, hold_charge_by_day=hold_charge_by_day
+        decoded,
+        gaps_by_day=gaps_by_day,
+        hold_charge_by_day=hold_charge_by_day,
+        gap_codes_by_day=gap_codes_by_day,
     )
     return block
 
