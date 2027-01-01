@@ -36,6 +36,7 @@ All options below sit in the advanced options and are never switched on by a mig
 
 - Release acceptance accepts the agreed unknown-sensor reasons `too_few_samples` and EV `not_connected` (#5582, #5584).
 - Price-source 5xx logging (energy-charts) is dampened per outage episode: one WARNING at the start, DEBUG while failing, one INFO on recovery (#5583).
+- Options label "Plan the boiler (shadow)" is renamed to "Plan the boiler" (nl: "Boiler plannen"): with "Permit: boiler" on it steers the boiler. Regression tests pin that an update and saving one options step keep the boiler options.
 - Internal: merge-sync of main into the programme line (#5593).
 
 ## Release gates 7-11

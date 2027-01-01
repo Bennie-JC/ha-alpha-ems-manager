@@ -1103,7 +1103,7 @@
         "title": "Boiler",
         "description": "Planningsinvoer, temperaturen en sensoren van de boiler. De sensoren worden alleen gelezen; vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
         "data": {
-          "boiler_planning_enabled": "Boiler plannen (schaduw)",
+          "boiler_planning_enabled": "Boiler plannen",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
           "boiler_volume_l": "Boilerinhoud",
           "boiler_temperature_entity": "Boilertemperatuur-entiteit",
@@ -1117,7 +1117,7 @@
           "clear_boiler_power_entity": "Wissen: Boiler-vermogenssensor"
         },
         "data_description": {
-          "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
+          "boiler_planning_enabled": "Standaard uit. Stuurt alleen als 'Toestemming: boiler' aan staat. Waarden zijn ruwe schattingen.",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
           "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",

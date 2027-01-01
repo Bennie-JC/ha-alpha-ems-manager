@@ -1103,7 +1103,7 @@
         "title": "Boiler",
         "description": "Boiler planning inputs, temperatures and the boiler sensors. The sensors are only read; nothing is sent to the boiler from this page.\n\n{origins}",
         "data": {
-          "boiler_planning_enabled": "Plan the boiler (shadow)",
+          "boiler_planning_enabled": "Plan the boiler",
           "boiler_power_max_kw": "Boiler maximum electrical power",
           "boiler_volume_l": "Boiler volume",
           "boiler_temperature_entity": "Boiler temperature entity",
@@ -1117,7 +1117,7 @@
           "clear_boiler_power_entity": "Clear: Boiler power sensor"
         },
         "data_description": {
-          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
+          "boiler_planning_enabled": "Off by default. Steers the boiler only when 'Permit: boiler' is on. Values below are rough estimates.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
           "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",

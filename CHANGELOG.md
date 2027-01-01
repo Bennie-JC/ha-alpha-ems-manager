@@ -26,6 +26,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md`](docs/ems-ng/
 
 ### Changed
 
+- Options label: `boiler_planning_enabled` is now "Plan the boiler" / "Boiler plannen" (was "(shadow)"/"(schaduw)"); with `permit_boiler` on it steers the boiler. Regression tests `tests/test_update_keeps_boiler_options.py` pin that the update path and saving one options step keep the boiler options.
 - Release acceptance accepts the agreed unknown-sensor reasons `too_few_samples` and EV `not_connected` (#5582, #5584).
 - Internal: merge-sync of main (release 1.0.0-beta.123) into the programme line (#5593).
 
