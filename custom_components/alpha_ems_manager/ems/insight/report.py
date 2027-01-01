@@ -21,6 +21,14 @@ from .value_labels import VALUE_LABELS
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
 CLAMP_BINDINGS = frozenset({"p25", "mean", "tie", "none"})
+DAYTYPES = frozenset({"weekday", "weekend", "holiday_period", "mixed"})
+SHADOW_REASONS = frozenset({"insufficient_history", "invalid_history", "no_start"})
+_DETAIL_ENUMS = {
+    "clamp_binding": CLAMP_BINDINGS,
+    "daytype_proxy": DAYTYPES,
+    "daytype_target": DAYTYPES,
+    "shadow_reason": SHADOW_REASONS,
+}
 TERMINAL_BASES = frozenset(
     {
         "conservative_outlook",
@@ -102,9 +110,7 @@ def _detail(value: Any) -> dict[str, Any] | None:
         if isinstance(item, tuple):
             out[name] = [_num(v) for v in item]
         elif isinstance(item, str):
-            out[name] = _enum(
-                item, CLAMP_BINDINGS if name == "clamp_binding" else TERMINAL_BASES
-            )
+            out[name] = _enum(item, _DETAIL_ENUMS.get(name, TERMINAL_BASES))
         else:
             out[name] = _num(item)
     return out

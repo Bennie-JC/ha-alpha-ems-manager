@@ -94,13 +94,17 @@ def terminal_detail(
     soc_lo_kwh: Any,
     basis: str | None,
     outlook: Any = None,
+    shadow: Any = None,
 ) -> tuple[tuple[str, Any], ...] | None:
     """Building blocks of the terminal value ``min_i(a_i + s_i * x)`` (shadow).
 
     ``x = soc_end - soc_lo`` (unclamped, as in the LP segment rows).
     ``binding_segment`` is the index of the minimising
     segment. ``outlook`` is the conservative-outlook price detail (mean, p25,
-    trailing mean, clamp, binding) or ``None`` on other paths. Read-only;
+    trailing mean, clamp, binding) or ``None`` on other paths. ``shadow`` is the
+    day-type shadow ``(proxy, target, shadow_slope, reason)`` or ``None`` (option
+    off): the shadow delta fields are the shadow slope minus the first live slope,
+    and that times ``x_kwh``; all ``None`` without the shadow. Read-only;
     ``None`` without a terminal value.
     """
     if terminal is None:
@@ -114,6 +118,11 @@ def terminal_detail(
         values = [a + s * x for a, s in zip(intercepts, slopes, strict=True)]
         binding = values.index(min(values))
     ol = outlook if isinstance(outlook, tuple) and len(outlook) == 5 else None
+    sh = shadow if isinstance(shadow, tuple) and len(shadow) == 4 else None
+    sh_slope = None if sh is None else _finite(sh[2])
+    sh_delta = None
+    if sh_slope is not None and slopes:
+        sh_delta = sh_slope - slopes[0]
     return (
         ("soc_end_kwh", end),
         ("soc_lo_kwh", lo),
@@ -129,6 +138,15 @@ def terminal_detail(
         ("trailing_mean_eur_kwh", None if ol is None else _finite(ol[2])),
         ("clamp_eur_kwh", None if ol is None else _finite(ol[3])),
         ("clamp_binding", None if ol is None else ol[4]),
+        ("daytype_proxy", None if sh is None else sh[0]),
+        ("daytype_target", None if sh is None else sh[1]),
+        ("shadow_slope_eur_kwh", sh_slope),
+        ("shadow_slope_delta_eur_kwh", sh_delta),
+        (
+            "shadow_value_delta_eur",
+            None if sh_delta is None or x is None else sh_delta * x,
+        ),
+        ("shadow_reason", None if sh is None else sh[3]),
     )
 
 
@@ -199,6 +217,7 @@ def build_snapshot(
     terminal_slope_eur_kwh: float | None = None,
     terminal_basis: str | None = None,
     terminal_outlook: Any = None,
+    terminal_shadow: Any = None,
     horizon_limit_reason: str | None = None,
     day2_pv_used: bool | None = None,
     recovery: RecoveryContext | None = None,
@@ -304,6 +323,7 @@ def build_snapshot(
             soc_lo_kwh,
             terminal_basis,
             terminal_outlook,
+            terminal_shadow,
         ),
         plan_objective_breakdown=objective_breakdown(
             result, eta_discharge, wear_eur_per_dc_kwh
