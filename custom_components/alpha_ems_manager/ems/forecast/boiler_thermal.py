@@ -277,3 +277,12 @@ def band_cop(
     return _clamp(
         volume_l * WATER_KWH_PER_L_K / heat_kwh_el_per_k, BAND_COP_MIN, BAND_COP_MAX
     )
+
+
+def apply_heat_correction(
+    heat_kwh_el_per_k: float | None, fraction: float
+) -> float | None:
+    """Learned heat-up value scaled by ``1 + fraction``; ``None`` stays ``None``."""
+    if heat_kwh_el_per_k is None or not fraction:
+        return heat_kwh_el_per_k
+    return heat_kwh_el_per_k * (1.0 + fraction)
