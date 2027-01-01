@@ -26,6 +26,7 @@ from custom_components.alpha_ems_manager.const import (
     DOMAIN,
     FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN,
     HOLD_NOT_EXECUTED_NO_BENEFIT,
+    HOLD_NOT_EXECUTED_WRITE_BUDGET,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
@@ -153,7 +154,7 @@ async def test_ac1_refused_hold_shows_self_consume_over_the_window(env) -> None:
     await _step(env)
     record = env.coord.hold_not_executed_record
     assert record is not None
-    assert record.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert record.reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
     assert env.coord.backup_reserve._real.hold_skips_today == {
         "hold_last_slot_reserved": 1
     }
@@ -166,17 +167,73 @@ async def test_ac1_refused_hold_shows_self_consume_over_the_window(env) -> None:
     for p, s in zip(plain, shown, strict=True):
         if p["start"] in window:
             assert s["action"] == "self_consume"
-            assert s["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
+            assert s["reason"] == HOLD_NOT_EXECUTED_WRITE_BUDGET
         else:
             assert s["action"] == p["action"]
             assert s["reason"] == p["reason"]
+
+
+@pytest.mark.parametrize(
+    ("financial_today", "refusal"),
+    [(2, "hold_last_slot_reserved"), (3, "hold_budget_spent")],
+)
+async def test_5643_budget_refusal_shows_the_write_budget_reason(
+    env, financial_today, refusal
+) -> None:
+    """A hold refused for the daily write budget is not "no benefit"."""
+    coord = env.coord
+    coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
+    _fresh_writer(env, financial_today=financial_today)
+    raw = _decision(env, "hold")
+    await _step(env)
+    assert coord.backup_reserve._real.hold_skips_today == {refusal: 1}
+    record = coord.hold_not_executed_record
+    assert record.reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
+    shown = coord.display_quarter_decision()
+    assert (shown.action, shown.reason) == (
+        "self_consume",
+        HOLD_NOT_EXECUTED_WRITE_BUDGET,
+    )
+    assert coord.current_quarter_decision() == raw
+    assert sensor_module._ng_reason_value(coord) == HOLD_NOT_EXECUTED_WRITE_BUDGET
+    coord.decision_explanation = DecisionExplanation(
+        action="hold",
+        text_en="Now: holding",
+        text_nl="Nu: vasthouden",
+        benefit_eur=1.2,
+        alternative="x",
+        tariffs_confirmed=True,
+        reasons=("no_alternative",),
+    )
+    found = sensor_module._decision_explanation(coord)
+    assert found.action == "self_consume"
+    assert HOLD_NOT_EXECUTED_WRITE_BUDGET in found.reasons
+    assert HOLD_NOT_EXECUTED_NO_BENEFIT not in found.reasons
+    assert HOLD_NOT_EXECUTED_WRITE_BUDGET in found.display_reasons
+    assert "budget" in found.text_en and "dagbudget" in found.text_nl
+    assert "€" not in found.text_en and "€" not in found.text_nl
+    # The refusal changes no write and asks the gate once.
+    assert env.writes == [] and env.hub.writes == []
+
+
+async def test_5643_a_hold_the_gate_did_not_refuse_keeps_no_benefit(env) -> None:
+    """Not worthy but the gate lets it through: the old reason stays."""
+    coord = env.coord
+    coord.decision_explanation = SimpleNamespace(benefit_eur=0.0)
+    _fresh_writer(env, financial_today=0)
+    writer = coord.backup_reserve
+    writer.financial_raise_allowed = lambda *a, **k: True
+    await _step(env)
+    record = coord.hold_not_executed_record
+    assert record is not None
+    assert record.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
 
 
 async def test_ac2_sensors_show_self_consume_with_the_reason(env) -> None:
     coord = env.coord
     await _step(env)
     assert sensor_module._ng_next_action_value(coord) == "self_consume"
-    assert sensor_module._ng_reason_value(coord) == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert sensor_module._ng_reason_value(coord) == HOLD_NOT_EXECUTED_WRITE_BUDGET
     coord.decision_explanation = DecisionExplanation(
         action="hold",
         text_en="Now: holding",
@@ -188,9 +245,10 @@ async def test_ac2_sensors_show_self_consume_with_the_reason(env) -> None:
     )
     found = sensor_module._decision_explanation(coord)
     assert found.action == "self_consume"
-    assert HOLD_NOT_EXECUTED_NO_BENEFIT in found.reasons
-    assert "earns nothing" in found.text_en
-    assert "levert niets op" in found.text_nl
+    assert HOLD_NOT_EXECUTED_WRITE_BUDGET in found.reasons
+    assert "write" in found.text_en and "budget" in found.text_en
+    assert "€" not in found.text_en and "€" not in found.text_nl
+    assert "dagbudget" in found.text_nl and "schrijfacties" in found.text_nl
 
 
 async def test_4587_ac7_attributes_name_no_amount_and_the_alternative(
@@ -216,7 +274,7 @@ async def test_4587_ac7_attributes_name_no_amount_and_the_alternative(
     attrs = sensor_module._ng_decision_explanation_attributes(coord)
     assert attrs["benefit_eur"] is None
     assert attrs["alternative"] == "self_consume"
-    assert HOLD_NOT_EXECUTED_NO_BENEFIT in attrs["reasons"]
+    assert HOLD_NOT_EXECUTED_WRITE_BUDGET in attrs["reasons"]
     assert "no_alternative" not in attrs["reasons"]
     assert attrs["best_alternative_benefit_eur"] is None
     assert "€" not in attrs["text_en"] and "€" not in attrs["text_nl"]
@@ -270,6 +328,7 @@ async def test_ac5_two_writers_either_order(env) -> None:
     coord = env.coord
 
     async def run(order):
+        _refused(env)  # a fresh writer per run: the verdict must not drift
         coord._hold_execution_record = None
         coord._hold_not_executed_record = None
         for what in order:
@@ -288,11 +347,11 @@ async def test_ac5_two_writers_either_order(env) -> None:
     assert first == second
     exec_rec, new_rec, rows = second
     assert exec_rec.reason == FINANCIAL_HOLD_DISABLED_EPS_UNPROVEN
-    assert new_rec.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert new_rec.reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
     # The current quarter keeps the existing record's reason, the rest of the
     # window carries the new one.
     assert rows[0] == ("self_consume", "self_consume_estimate")
-    assert rows[1] == ("self_consume", HOLD_NOT_EXECUTED_NO_BENEFIT)
+    assert rows[1] == ("self_consume", HOLD_NOT_EXECUTED_WRITE_BUDGET)
     # An outage reason stays with the existing record; the new one is untouched.
     coord._outage_active = True
     coord._refresh_explicit_hold_row(START, None)
@@ -333,6 +392,7 @@ async def test_ac7_listeners_notified_once_per_change(env) -> None:
     listeners = coord.async_update_listeners
     await _step(env)
     assert listeners.call_count == 1  # the record appeared
+    _refused(env)  # the same verdict again (a fresh writer)
     await _step(env)
     assert listeners.call_count == 1  # unchanged
     coord._hold_not_executed_record = replace(
@@ -456,12 +516,12 @@ async def test_ac2_quarter_intent_shows_the_new_reason(env, action) -> None:
     await _step(env)
     shown = coord.display_quarter_decision()
     assert shown.action == "self_consume"
-    assert shown.reason == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert shown.reason == HOLD_NOT_EXECUTED_WRITE_BUDGET
     # Execution keeps reading the frozen decision.
     assert coord.current_quarter_decision() == raw
     attrs = sensor_module._ng_decision_explanation_attributes(coord)
     assert attrs["decision"]["action"] == "self_consume"
-    assert attrs["decision"]["reason"] == HOLD_NOT_EXECUTED_NO_BENEFIT
+    assert attrs["decision"]["reason"] == HOLD_NOT_EXECUTED_WRITE_BUDGET
     # After the window the decision is the frozen one again.
     _worthy(env)
     await _step(env)

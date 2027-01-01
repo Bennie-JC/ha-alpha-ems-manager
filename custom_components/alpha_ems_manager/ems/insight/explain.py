@@ -47,6 +47,8 @@ REASON_KEYS: tuple[str, ...] = (
     "held_at_reserve",
     # Plan-side: a planned hold that is not executed (worth nothing or refused).
     "hold_not_executed_no_benefit",
+    # ... or refused because the daily write budget is spent.
+    "hold_not_executed_write_budget",
 )
 
 

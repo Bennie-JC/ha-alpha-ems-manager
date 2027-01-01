@@ -64,6 +64,7 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_decision_reason.state.holding_benefit",
     "entity.sensor.ng_decision_reason.state.held_at_reserve",
     "entity.sensor.ng_decision_reason.state.hold_not_executed_no_benefit",
+    "entity.sensor.ng_decision_reason.state.hold_not_executed_write_budget",
     "entity.sensor.ng_decision_reason.state.below_minimum_delivery",
     "entity.sensor.ng_decision_reason.state.below_reserve",
     "entity.sensor.ng_fallback_reason.name",
