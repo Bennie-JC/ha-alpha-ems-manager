@@ -605,3 +605,49 @@ async def test_row_without_allocation_record_has_no_source(hass: Any) -> None:
     row = await _row(hass, None)
     assert row["raw_battery_source"] is None
     assert row["counter_battery_charge_kwh"] is None
+
+
+# --- idle_noise (#5707) ------------------------------------------------------
+
+
+def _quiet_day(charge: float, discharge: float) -> _GapDay:
+    day = _GapDay(charged=set())
+    day.runner._pv_first_quarter = _G0
+    for index in range(3):
+        day.feed_meter(index)
+    real = day.meter.closed_quarter(_G0 + _STEP)
+    assert real is not None
+    quiet = replace(real, charge_kwh=charge, discharge_kwh=discharge, coverage=1.0)
+    day.meter.closed_quarter = lambda start: quiet if start == _G0 + _STEP else None
+    day.refresh(2)  # no export accrual ran: the export of quarter 1 is unknown
+    return day
+
+
+def test_quiet_quarter_through_the_runner_is_idle_noise() -> None:
+    """Runner path: a metered quiet quarter without an export accrual.
+
+    Before the fix this ended as ``unknown_export`` (allocation path in
+    ``build_allocation_record``, fed by ``_record_battery_allocation``).
+    """
+    entry = _quiet_day(0.01, 0.02).entries()[_key(1)]
+    assert entry["charge_dc_kwh"] == 0.01
+    assert entry["discharge_dc_kwh"] == 0.02
+    assert entry["export_kwh"] == 0.0
+    assert "idle_noise" in entry["reason"].split(",")
+    assert "unknown_export" not in entry["reason"].split(",")
+
+
+def test_quarter_above_the_threshold_keeps_unknown_export() -> None:
+    entry = _quiet_day(0.02, 0.0201).entries()[_key(1)]
+    assert "unknown_export" in entry["reason"].split(",")
+    assert "idle_noise" not in entry["reason"].split(",")
+
+
+def test_quarter_without_any_measurement_is_still_unknown_flow() -> None:
+    day = _GapDay(charged=set())
+    day.runner._pv_first_quarter = _G0
+    day.feed_meter(0)
+    day.refresh(2)
+    entry = day.entries()[_key(1)]
+    assert entry["reason"] == "unknown_flow"
+    assert entry["charge_dc_kwh"] is None
