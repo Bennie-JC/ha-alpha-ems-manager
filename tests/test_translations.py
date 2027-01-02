@@ -203,6 +203,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "hold_value_cumulative",
         "terminal_outlook_net_load",
         "terminal_daytype_shadow",
+        "estimated_price_cap",
         "tolerate_role_gaps",
         "financial_hold_hysteresis",
         "grid_margin_single_count",

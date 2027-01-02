@@ -44,6 +44,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md`](docs/ems-ng/
 ### Added
 
 - Mode: off by default (option `terminal_outlook_net_load` and `terminal_daytype_shadow`, constants `CONF_TERMINAL_OUTLOOK_NET_LOAD` and `CONF_TERMINAL_DAYTYPE_SHADOW`, advanced options). Plumbing only (#5570): both keys are new and default to False, nothing reads them yet. Submitting the advanced form stores both as False; a later change of either DEFAULT needs the stored value changed through the options flow.
+- Mode: off by default (option `estimated_price_cap`, constant `CONF_ESTIMATED_PRICE_CAP`, advanced options). Plumbing only (#5661): the key is new and defaults to False, nothing reads it yet. New default of the `advanced` form: `estimated_price_cap` (False); submitting the form stores it as False, so a later change of the DEFAULT needs the stored value changed through the options flow.
 - Terminal-value outlook: with option `terminal_outlook_net_load` on, the later-price outlook uses the PV-uncovered (net) load. Off by default, no effect while off (#5601, #5599).
 - Terminal-value diagnostics: `plan_terminal_detail` shows the outlook price and the clamp (#5603). Diagnostics only.
 - Terminal-value shadow: with option `terminal_daytype_shadow` on, diagnostics record a day-type (weekend) shadow correction of the terminal slope. Shadow only, the plan is unchanged (#5604).

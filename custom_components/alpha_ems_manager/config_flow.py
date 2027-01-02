@@ -131,6 +131,7 @@ from .const import (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
+    CONF_ESTIMATED_PRICE_CAP,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_CONTROL_ENABLED,
@@ -311,6 +312,7 @@ from .const import (
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_ENERGY_TAX_TABLE,
+    DEFAULT_ESTIMATED_PRICE_CAP,
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_CONTROL_STAGE,
     DEFAULT_EV_DEPARTURE_TIME,
@@ -4965,6 +4967,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ),
                 ): selector.BooleanSelector(),
                 vol.Optional(
+                    CONF_ESTIMATED_PRICE_CAP,
+                    default=bool(
+                        current(
+                            CONF_ESTIMATED_PRICE_CAP,
+                            DEFAULT_ESTIMATED_PRICE_CAP,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
                     CONF_TOLERATE_ROLE_GAPS,
                     default=bool(
                         current(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
@@ -5241,6 +5252,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if CONF_TERMINAL_DAYTYPE_SHADOW in user_input:
                     merged[CONF_TERMINAL_DAYTYPE_SHADOW] = bool(
                         user_input[CONF_TERMINAL_DAYTYPE_SHADOW]
+                    )
+                if CONF_ESTIMATED_PRICE_CAP in user_input:
+                    merged[CONF_ESTIMATED_PRICE_CAP] = bool(
+                        user_input[CONF_ESTIMATED_PRICE_CAP]
                     )
                 if CONF_TOLERATE_ROLE_GAPS in user_input:
                     merged[CONF_TOLERATE_ROLE_GAPS] = bool(
