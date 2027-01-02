@@ -5812,7 +5812,8 @@ def _battery_flow_register_block(
         dis_registered: dict[datetime, float] = {}
         charge_known_at: set[datetime] = set()
         discharge_known_at: set[datetime] = set()
-        # Per local day with an entry: [grid, pv, recorded, loss recorded].
+        # Per local day with an entry: [grid, pv, recorded, loss recorded,
+        # battery to grid, battery to house, quarters with a known discharge].
         day_acc: dict[date, list[Any]] = {}
         day = date(local.year, 1, 1)
         while day <= local.date():
@@ -5848,8 +5849,9 @@ def _battery_flow_register_block(
                     continue
                 if first is None or start < first:
                     first = start
-                acc = day_acc.setdefault(day, [None, None, 0, 0])
+                acc = day_acc.setdefault(day, [None, None, 0, 0, None, None, 0])
                 known = False
+                discharge_seen = False
                 registered_q = 0.0
                 start_utc_q = start.astimezone(UTC)
                 for name in BATTERY_FLOW_REGISTER_FIELDS:
@@ -5864,6 +5866,9 @@ def _battery_flow_register_block(
                             dis_registered[start_utc_q] = dis_registered.get(
                                 start_utc_q, 0.0
                             ) + float(value)
+                            discharge_seen = True
+                            dslot = 4 if name == "battery_to_grid_kwh" else 5
+                            acc[dslot] = (acc[dslot] or 0.0) + float(value)
                         if name in ("grid_charge_kwh", "pv_charge_kwh"):
                             slot = 0 if name == "grid_charge_kwh" else 1
                             registered_q += float(value)
@@ -5873,6 +5878,7 @@ def _battery_flow_register_block(
                     dis_counter[start_utc_q] = float(counter)
                 recorded += known
                 acc[2] += known
+                acc[6] += discharge_seen
                 loss = entry.get("loss_dc_kwh")
                 loss_known = (
                     isinstance(loss, (int, float))
@@ -5982,7 +5988,15 @@ def _battery_flow_register_block(
                 )
         day_rows: list[dict[str, Any]] = []
         for day_key in sorted(day_acc):
-            grid, pv, day_recorded, day_loss = day_acc[day_key]
+            (
+                grid,
+                pv,
+                day_recorded,
+                day_loss,
+                to_grid,
+                to_house,
+                day_discharge,
+            ) = day_acc[day_key]
             day_start = datetime(
                 day_key.year, day_key.month, day_key.day, tzinfo=tz
             ).astimezone(UTC)
@@ -5998,6 +6012,18 @@ def _battery_flow_register_block(
                     "date": day_key.isoformat(),
                     "grid_charge_kwh": None if grid is None else round(grid, 4),
                     "pv_charge_kwh": None if pv is None else round(pv, 4),
+                    "discharge_kwh": (
+                        None
+                        if to_grid is None and to_house is None
+                        else round((to_grid or 0.0) + (to_house or 0.0), 4)
+                    ),
+                    "battery_to_grid_kwh": None
+                    if to_grid is None
+                    else round(to_grid, 4),
+                    "battery_to_house_kwh": (
+                        None if to_house is None else round(to_house, 4)
+                    ),
+                    "discharge_quarters_recorded": day_discharge,
                     "quarters_recorded": day_recorded,
                     "quarters_expected": day_expected,
                     "coverage_ratio": (
