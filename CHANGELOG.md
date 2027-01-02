@@ -13,8 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Pure counter-delta fill function for battery charge and discharge (#5700).
-- Inverter energy counter samples are persisted for the battery register (#5701).
+- Pure counter-delta fill function for battery charge and discharge [shadow] (#5700).
+- Inverter energy counter samples are persisted for the battery register [shadow] (#5701).
 - Register gaps of restart quarters are filled from the counter delta at quarter close (#5702).
 - Energy-weighted register coverage for charge and for discharge (#5703).
 - `counter_pending` register quarters are backfilled once the lagging counter catches up (#5704).
