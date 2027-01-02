@@ -89,6 +89,12 @@ or more gives `verdict: in_base` (`reason: airco_in_base`), a lower share gives 
 `no_airco_role` or `no_airco_data` (no block available). The keys `share`, `days_valid`,
 `days_needed` and `min_share` are reported. The existing alignment verdict is unchanged.
 
+`load_double_count_check.rejected_detail` lists the last 7 rejected days, newest last, each
+with `day`, `reason` and, for `no_actual` and `no_plan`, `quarters_planned`, `quarters_actual`
+(`null` for an old accumulator), `quarters_overlap`, `needed` and `n_expected`. A day with
+`quarters_overlap` below `needed` shows whether the plan side or the measured side is short.
+The counts, `verdict` and `reason` are unchanged.
+
 `role_backfill` and `heating_fit_backfill_shadow` (diagnostics only, nothing the plan reads changes):
 at setup, in the background, the airco/boiler quarters that a restart left empty in the stored role
 series are read back from the recorder statistics. `role_backfill` lists every filled quarter
