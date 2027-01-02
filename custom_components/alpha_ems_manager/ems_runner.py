@@ -7628,6 +7628,7 @@ class ShadowRunner:
                         raw_flow,
                         self._history_prices(coordinator, trace, tz),
                         grid_p1_net,
+                        self._counter_fill_of_quarter(store, day, key),
                     ),
                 ),
             )
@@ -7645,6 +7646,24 @@ class ShadowRunner:
             self._fill_history_gaps(store, trace, day, tz)
         except Exception:
             _LOGGER.debug("Evidence quarter record failed", exc_info=True)
+
+    @staticmethod
+    def _counter_fill_of_quarter(
+        store: Any, day: str, key: str
+    ) -> tuple[float | None, float | None] | None:
+        """Counter estimate (charge, discharge kWh) of the quarter's allocation record.
+
+        None when there is no record or it holds no estimate. Read only.
+        """
+        section = (store.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
+        record = ((section or {}).get("quarters") or {}).get(key)
+        if not isinstance(record, dict):
+            return None
+        charge = record.get("counter_battery_charge_kwh")
+        discharge = record.get("counter_battery_discharge_kwh")
+        if charge is None and discharge is None:
+            return None
+        return charge, discharge
 
     def _external_installation_quarter(self, coordinator: Any, trace: Any) -> bool:
         """Whether a restart, install, update or reload disrupted this quarter.
