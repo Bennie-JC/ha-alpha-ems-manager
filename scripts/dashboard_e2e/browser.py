@@ -24,6 +24,11 @@ SETTLE_TIMEOUT_MS = 30_000
 #: View name of the per-language scenario result; never a Lovelace view path (the
 #: managed dashboard has a real ``expectations`` view).
 EXPECTATIONS_VIEW = "@scenario-texts"
+#: Default viewport of every view; the financial view is shot at the widths below.
+DEFAULT_VIEWPORT = (1400, 1000)
+#: Path of the financial view (``generator.py``) and its (width, height) viewports.
+FINANCIAL_VIEW = "financial"
+FINANCIAL_VIEWPORTS = ((390, 844), (1440, 1000))
 
 #: Walks the DOM including open shadow roots; returns error cards and bad texts.
 COLLECT_JS = """(pattern) => {
@@ -64,6 +69,33 @@ TEXT_JS = """() => {
   return out.join('\\n');
 }"""
 
+#: Elements (open shadow roots included) whose content is wider than their box.
+#: Boxes that scroll on purpose (overflow-x auto/scroll) are not clipping.
+OVERFLOW_JS = """() => {
+  const out = [];
+  const name = (el) => {
+    const id = el.id ? '#' + el.id : '';
+    const cls = typeof el.className === 'string' && el.className.trim()
+      ? '.' + el.className.trim().split(/\\s+/).join('.') : '';
+    const text = (el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
+    return el.localName + id + cls + (text ? ' "' + text + '"' : '');
+  };
+  const walk = (node) => {
+    if (node.nodeType === 1 && node.clientWidth > 0
+        && node.scrollWidth > node.clientWidth) {
+      const ox = getComputedStyle(node).overflowX;
+      if (ox !== 'auto' && ox !== 'scroll') {
+        out.push(name(node) + ' (scrollWidth ' + node.scrollWidth
+          + ' > clientWidth ' + node.clientWidth + ')');
+      }
+    }
+    if (node.shadowRoot) walk(node.shadowRoot);
+    for (const child of node.childNodes) walk(child);
+  };
+  walk(document);
+  return out.slice(0, 20);
+}"""
+
 
 @dataclass
 class PageResult:
@@ -75,6 +107,8 @@ class PageResult:
     missing_texts: list[str] = field(default_factory=list)
     console_errors: list[str] = field(default_factory=list)
     screenshot: str = ""
+    width: int = 0
+    overflow: list[str] = field(default_factory=list)
 
     @property
     def failed(self) -> bool:
@@ -83,6 +117,7 @@ class PageResult:
             or self.bad_texts
             or self.missing_texts
             or self.console_errors
+            or self.overflow
         )
 
 
@@ -96,6 +131,8 @@ def build_report(results: list[PageResult]) -> dict:
             "bad_texts": r.bad_texts,
             "missing_texts": r.missing_texts,
             "console_errors": r.console_errors,
+            "overflow": r.overflow,
+            "width": r.width,
         }
         for r in results
         if r.failed
@@ -109,6 +146,7 @@ def build_report(results: list[PageResult]) -> dict:
                 "scenario": r.scenario,
                 "view": r.view,
                 "language": r.language,
+                "width": r.width,
                 "ok": not r.failed,
             }
             for r in results
@@ -147,6 +185,19 @@ def seed_login(base_url: str, access_token: str, language: str) -> str:
     )
 
 
+def screenshot_name(
+    scenario: str,
+    dashboard: str,
+    view: str,
+    language: str,
+    width: int,
+    with_width: bool,
+) -> str:
+    """File name of a screenshot; the financial view carries its width."""
+    suffix = f"-w{width}" if with_width else ""
+    return f"{scenario or 'run'}-{dashboard}-{view}-{language}{suffix}.png"
+
+
 def check_views(
     base_url: str,
     access_token: str,
@@ -175,34 +226,53 @@ def check_views(
                 context.add_init_script(seed_login(base_url, access_token, language))
                 texts: list[str] = []
                 for view in views:
-                    page = context.new_page()
-                    result = PageResult(view=view, language=language, scenario=scenario)
-                    page.on(
-                        "console",
-                        lambda msg, r=result: (
-                            r.console_errors.append(msg.text[:300])
-                            if msg.type == "error" and LOVELACE_ERROR.search(msg.text)
-                            else None
-                        ),
+                    viewports = (
+                        FINANCIAL_VIEWPORTS
+                        if view == FINANCIAL_VIEW
+                        else (DEFAULT_VIEWPORT,)
                     )
-                    page.goto(f"{base_url}/{dashboard}/{view}")
-                    page.wait_for_selector(
-                        "hui-view, hui-sections-view, hui-error-card"
-                    )
-                    page.wait_for_load_state("networkidle", timeout=SETTLE_TIMEOUT_MS)
-                    page.wait_for_timeout(2000)  # lazy cards render after idle
-                    found = page.evaluate(COLLECT_JS, BAD_TEXT.pattern)
-                    result.error_cards = found["cards"]
-                    result.bad_texts = found["texts"]
-                    texts.append(page.evaluate(TEXT_JS))
-                    shot = (
-                        artifacts
-                        / f"{scenario or 'run'}-{dashboard}-{view}-{language}.png"
-                    )
-                    page.screenshot(path=str(shot), full_page=True)
-                    result.screenshot = str(shot)
-                    results.append(result)
-                    page.close()
+                    for width, height in viewports:
+                        page = context.new_page()
+                        page.set_viewport_size({"width": width, "height": height})
+                        result = PageResult(
+                            view=view, language=language, scenario=scenario, width=width
+                        )
+                        page.on(
+                            "console",
+                            lambda msg, r=result: (
+                                r.console_errors.append(msg.text[:300])
+                                if msg.type == "error"
+                                and LOVELACE_ERROR.search(msg.text)
+                                else None
+                            ),
+                        )
+                        page.goto(f"{base_url}/{dashboard}/{view}")
+                        page.wait_for_selector(
+                            "hui-view, hui-sections-view, hui-error-card"
+                        )
+                        page.wait_for_load_state(
+                            "networkidle", timeout=SETTLE_TIMEOUT_MS
+                        )
+                        page.wait_for_timeout(2000)  # lazy cards render after idle
+                        found = page.evaluate(COLLECT_JS, BAD_TEXT.pattern)
+                        result.error_cards = found["cards"]
+                        result.bad_texts = found["texts"]
+                        if view == FINANCIAL_VIEW:
+                            result.overflow = page.evaluate(OVERFLOW_JS)
+                        if width == viewports[-1][0]:  # text once per view
+                            texts.append(page.evaluate(TEXT_JS))
+                        shot = artifacts / screenshot_name(
+                            scenario,
+                            dashboard,
+                            view,
+                            language,
+                            width,
+                            view == FINANCIAL_VIEW,
+                        )
+                        page.screenshot(path=str(shot), full_page=True)
+                        result.screenshot = str(shot)
+                        results.append(result)
+                        page.close()
                 if check_text is not None:
                     results.append(
                         PageResult(
