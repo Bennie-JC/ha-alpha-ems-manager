@@ -320,6 +320,27 @@ def test_record_figures_are_unchanged_for_fixed_inputs():  # AC-6
         "soc_end_kwh": 3.0,
         "loss_dc_kwh": 0.0,
         "soc_source": "boundary",
+        "source": "meter",
+        "counter_battery_charge_kwh": None,
+        "counter_battery_discharge_kwh": None,
         "regime": "netting",
         "reason": None,
     }
+
+
+def test_counter_fields_and_reason_constants():  # AC-7
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation as bfa,
+    )
+
+    assert bfa.REASON_COUNTER_UNAVAILABLE == "counter_unavailable"
+    assert bfa.REASON_COUNTER_PENDING == "counter_pending"
+    rec = _rec(
+        counter_charge_kwh=0.5,
+        counter_discharge_kwh=0.25,
+        source=bfa.SOURCE_COUNTER_DELTA,
+    )
+    assert rec["source"] == "counter_delta"
+    assert rec["counter_battery_charge_kwh"] == 0.5
+    assert rec["counter_battery_discharge_kwh"] == 0.25
+    assert _rec()["source"] == "meter"

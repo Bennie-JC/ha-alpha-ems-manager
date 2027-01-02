@@ -30,6 +30,10 @@ from .airco_write import (
     observed_setpoint,
     snapshot_airco_units,
 )
+from .alphaess_device import (
+    SENSOR_BATTERY_TOTAL_CHARGE,
+    SENSOR_BATTERY_TOTAL_DISCHARGE,
+)
 from .backup_reserve import reserve_holds_soc
 from .boiler_write import (
     VERIFY_TOLERANCE_C,
@@ -347,9 +351,12 @@ from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
 from .ems.insight.battery_flow_allocation import (
     REASON_CATCHUP_WINDOW,
+    REASON_COUNTER_PENDING,
+    REASON_COUNTER_UNAVAILABLE,
     REASON_NOT_FED,
     REASON_SOC_UNVERIFIED,
     REASON_UNKNOWN_FLOW,
+    SOURCE_COUNTER_DELTA,
     build_allocation_record,
     is_reason_only,
 )
@@ -362,6 +369,7 @@ from .ems.insight.battery_flow_meter import (
     resolve_quarter_measurement,
 )
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.counter_fill import fill_quarter
 from .ems.insight.day_history import EXTERNAL_INSTALLATION
 from .ems.insight.decision_row import append_hold, replace_hold
 from .ems.insight.decision_text import (
@@ -4172,6 +4180,17 @@ FLOOR_MINUTES_STEP_CAP_MIN = 15.0
 HOLD_PENDING_MAX_AGE = 4 * _QUARTER
 
 
+def _fill_reasons(fill: Any) -> str:
+    """The distinct per-direction reasons of a counter fill, comma separated."""
+    reasons = [r for r in (fill.charge_reason, fill.discharge_reason) if r]
+    return ",".join(dict.fromkeys(reasons))
+
+
+def _fill_has_numbers(fill: Any) -> bool:
+    """True when a counter fill holds a value for at least one direction."""
+    return fill.charge_kwh is not None or fill.discharge_kwh is not None
+
+
 def _measured_soc_kwh(coordinator: Any) -> float | None:
     """Measured stored energy in kWh; None without a usable percent or capacity."""
     try:
@@ -6615,31 +6634,46 @@ class ShadowRunner:
             while quarter <= newest:
                 key = quarter.astimezone(UTC).isoformat()
                 measured = meter.closed_quarter(quarter.astimezone(UTC))
+                fill = None
                 if measured is None:
                     # Quarters before this run started cannot be metered; the
                     # SoC comparison covers that gap. Later ones lose flow data.
                     if quarter >= self._pv_first_quarter:
                         pre = store.buckets
+                        fill = self._counter_fill(coordinator, quarter, None)
                         store.mark_unknown(key, "unknown_flow")
                         self._record_battery_allocation(
-                            coordinator, quarter, tz, pre, None, None, None
+                            coordinator,
+                            quarter,
+                            tz,
+                            pre,
+                            None,
+                            None,
+                            None,
+                            fill=fill,
+                            **self._boundary_socs(quarter, step),
                         )
                 else:
+                    if measured.coverage < MIN_QUARTER_COVERAGE:
+                        fill = self._counter_fill(coordinator, quarter, measured)
                     charged, share = self._take_grid_share(quarter, measured)
                     prices = quarter_prices.get(quarter)
                     pre = store.buckets
-                    fed = store.feed_quarter(
-                        key,
-                        charged if measured.coverage > 0 else None,
-                        measured.discharge_kwh,
-                        None if prices is None else prices[0],
-                        None if prices is None else prices[1],
-                        share,
-                        soc_kwh,
-                    )
+                    if fill is not None and _fill_has_numbers(fill):
+                        # Record only: the store never receives fill values.
+                        store.mark_unknown(key, "unknown_flow")
+                        fed = True
+                    else:
+                        fed = store.feed_quarter(
+                            key,
+                            charged if measured.coverage > 0 else None,
+                            measured.discharge_kwh,
+                            None if prices is None else prices[0],
+                            None if prices is None else prices[1],
+                            share,
+                            soc_kwh,
+                        )
                     if fed:
-                        start_soc = self._boundary_soc_source(quarter)
-                        end_soc = self._boundary_soc_source(quarter + step)
                         self._record_battery_allocation(
                             coordinator,
                             quarter,
@@ -6648,10 +6682,8 @@ class ShadowRunner:
                             measured,
                             share,
                             prices,
-                            soc_start_kwh=start_soc[0],
-                            soc_end_kwh=end_soc[0],
-                            soc_start_source=start_soc[1],
-                            soc_end_source=end_soc[1],
+                            fill=fill,
+                            **self._boundary_socs(quarter, step),
                         )
                     else:
                         self._record_battery_allocation(
@@ -6667,6 +6699,70 @@ class ShadowRunner:
                 quarter += step
         except Exception:
             _LOGGER.debug("Purchase value feed failed", exc_info=True)
+
+    def _boundary_socs(self, quarter: datetime, step: timedelta) -> dict[str, Any]:
+        """Keyword arguments with the SoC at both quarter boundaries."""
+        start_soc = self._boundary_soc_source(quarter)
+        end_soc = self._boundary_soc_source(quarter + step)
+        return {
+            "soc_start_kwh": start_soc[0],
+            "soc_end_kwh": end_soc[0],
+            "soc_start_source": start_soc[1],
+            "soc_end_source": end_soc[1],
+        }
+
+    @staticmethod
+    def _counter_fill(coordinator: Any, quarter: datetime, measured: Any) -> Any:
+        """Counter-delta estimate of a quarter with lost meter coverage.
+
+        Record only. ``None`` when the coordinator keeps no counter samples
+        (or the fill fails). A direction whose samples do not reach the
+        quarter end gets ``counter_pending``; one without a usable counter
+        gets ``counter_unavailable``; never a value and a reason together.
+        """
+        try:
+            buffer = getattr(coordinator, "counter_samples", None)
+            if buffer is None:
+                return None
+            start = quarter.astimezone(UTC)
+            end = start + timedelta(minutes=15)
+            rows = [
+                buffer.samples(SENSOR_BATTERY_TOTAL_CHARGE),
+                buffer.samples(SENSOR_BATTERY_TOTAL_DISCHARGE),
+            ]
+            pending = [bool(r) and r[-1][0] < end for r in rows]
+            metered_c = metered_d = None
+            if measured is not None:
+                metered_c = measured.charge_kwh if measured.coverage > 0 else None
+                metered_d = measured.discharge_kwh
+            fill = fill_quarter(
+                rows[0],
+                rows[1],
+                start,
+                end,
+                metered_charge_kwh=metered_c,
+                metered_discharge_kwh=metered_d,
+            )
+            values = [fill.charge_kwh, fill.discharge_kwh]
+            reasons: list[str | None] = []
+            for i, value in enumerate(values):
+                if pending[i]:
+                    values[i] = None
+                    reasons.append(REASON_COUNTER_PENDING)
+                elif value is None:
+                    reasons.append(REASON_COUNTER_UNAVAILABLE)
+                else:
+                    reasons.append(None)
+            return replace(
+                fill,
+                charge_kwh=values[0],
+                discharge_kwh=values[1],
+                charge_reason=reasons[0],
+                discharge_reason=reasons[1],
+            )
+        except Exception:
+            _LOGGER.debug("Counter fill failed", exc_info=True)
+            return None
 
     def _record_skipped(
         self,
@@ -6808,6 +6904,7 @@ class ShadowRunner:
         soc_end_source: str | None = None,
         reason: str = REASON_UNKNOWN_FLOW,
         charge_only: bool = False,
+        fill: Any = None,
     ) -> None:
         """Store the per-quarter battery flow allocation (record only, never raises).
 
@@ -6828,6 +6925,26 @@ class ShadowRunner:
             if evidence is None:
                 return
             start = quarter.astimezone(UTC)
+            if fill is not None and _fill_has_numbers(fill):
+                self._record_counter_fill(
+                    evidence,
+                    quarter,
+                    tz,
+                    pre,
+                    measured,
+                    fill,
+                    export,
+                    soc_start_kwh,
+                    soc_end_kwh,
+                    soc_start_source,
+                    soc_end_source,
+                )
+                return
+            fill_reasons = "" if fill is None else _fill_reasons(fill)
+            if REASON_COUNTER_PENDING in fill_reasons:
+                # Counter lag: no numbers yet, a later pass may complete it.
+                measured = None
+                reason, fill_reasons = fill_reasons, ""
             charge = None
             if measured is not None and measured.coverage > 0:
                 charge = measured.charge_kwh
@@ -6851,6 +6968,12 @@ class ShadowRunner:
                 record["reason"] = ",".join(
                     dict.fromkeys([reason, *(record["reason"] or "").split(",")])
                 ).strip(",")
+            if fill_reasons:
+                record["reason"] = ",".join(
+                    dict.fromkeys(
+                        [*(record["reason"] or "").split(","), *fill_reasons.split(",")]
+                    )
+                ).strip(",")
             local = start.astimezone(tz if tz is not None else UTC)
             day, key = local.date().isoformat(), local.strftime("%H:%M")
             current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
@@ -6865,6 +6988,71 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Battery allocation record failed", exc_info=True)
+
+    def _record_counter_fill(
+        self,
+        evidence: Any,
+        quarter: datetime,
+        tz: Any,
+        pre: Any,
+        measured: Any,
+        fill: Any,
+        export: float | None,
+        soc_start_kwh: float | None,
+        soc_end_kwh: float | None,
+        soc_start_source: str | None,
+        soc_end_source: str | None,
+    ) -> None:
+        """Store a quarter whose register figures come from the counter delta.
+
+        The metered part (when there is one) plus the fill give the quarter
+        total per direction; a direction the counter could not fill stays
+        unknown and keeps its reason. Record only: the purchase value store
+        is never fed here.
+        """
+        start = quarter.astimezone(UTC)
+        metered_c = metered_d = 0.0
+        if measured is not None:
+            metered_c = measured.charge_kwh if measured.coverage > 0 else 0.0
+            metered_d = measured.discharge_kwh
+        charge = None if fill.charge_kwh is None else metered_c + fill.charge_kwh
+        discharge = (
+            None if fill.discharge_kwh is None else metered_d + fill.discharge_kwh
+        )
+        acc = self._pv_acc.pop(quarter, None)
+        share = (
+            1.0 if acc is None or acc[0] <= 0 else min(1.0, max(0.0, acc[1] / acc[0]))
+        )
+        record = build_allocation_record(
+            start,
+            charge,
+            share,
+            discharge,
+            pre,
+            export,
+            None,
+            None,
+            soc_start_kwh=soc_start_kwh,
+            soc_end_kwh=soc_end_kwh,
+            soc_start_source=soc_start_source,
+            soc_end_source=soc_end_source,
+            counter_charge_kwh=charge,
+            counter_discharge_kwh=discharge,
+            source=SOURCE_COUNTER_DELTA,
+        )
+        extra = _fill_reasons(fill)
+        if extra:
+            record["reason"] = ",".join(
+                dict.fromkeys([*(record["reason"] or "").split(","), extra])
+            ).strip(",")
+        local = start.astimezone(tz if tz is not None else UTC)
+        day, key = local.date().isoformat(), local.strftime("%H:%M")
+        current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
+        evidence.merge_section(
+            day,
+            SECTION_BATTERY_ALLOCATION,
+            merge_allocation_quarter(current, key, record),
+        )
 
     def _accrue_grid_charge(self, now: datetime, flows: Any) -> None:
         """Estimate per quarter how much of the charge came from the grid.
