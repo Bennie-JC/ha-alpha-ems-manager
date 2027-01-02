@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.127]
+
+1.0.0-beta.127 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.127.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.127.md).
+
+### Fixed
+
+- Boiler writer: the planned boiler is resolved from `inputs.problem.loads`, so the writer now reaches its gates on real planner inputs. Before, the boiler was never controlled (#5683).
+- Airco writer: the airco load and room ids are resolved from `problem.loads`, so the writer runs on real planner inputs (#5684).
+
+### Changed
+
+- Boiler diagnostics report the control status from the writer outcome, not from the plan (#5685).
+- Boiler card: shows 'not executed' (`not_executed` control state) when the writer never ran (#5687).
+- Diagnostics: `load_double_count_check` records the plan/actual quarter overlap and the threshold per rejected day (#5681).
+
+### Tests
+
+- Guard test: the boiler writer must reach its gates on real PlannerInputs (#5686).
+
 ## [1.0.0-beta.126]
 
 1.0.0-beta.126 is a full release (published by the release gate; HACS offers it as the latest version).
