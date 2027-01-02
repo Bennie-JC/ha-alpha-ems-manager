@@ -164,7 +164,11 @@ from .easee_write import (
     async_write_ev_limit,
     record_shadow_readback,
 )
-from .ems.assets.boiler_buffer import WATER_KWH_PER_L_K, step_temperature
+from .ems.assets.boiler_buffer import (
+    WATER_KWH_PER_L_K,
+    BoilerBufferLoad,
+    step_temperature,
+)
 from .ems.assets.boiler_comfort import derive_comfort_c, resolve_boiler_comfort
 from .ems.assets.boiler_legionella import (
     LegionellaTracker,
@@ -4644,6 +4648,23 @@ def _hold_display(
     )
 
 
+def _planned_boiler(inputs: Any) -> Any:
+    """The boiler of this cycle: ``inputs.boiler``, else the planned load.
+
+    A real ``PlannerInputs`` has no ``boiler`` field; the planned
+    ``BoilerBufferLoad`` (with ``t_min_c`` and ``t_max_c``) sits in
+    ``inputs.problem.loads``.
+    """
+    boiler = getattr(inputs, "boiler", None)
+    if boiler is not None:
+        return boiler
+    loads = getattr(getattr(inputs, "problem", None), "loads", None) or ()
+    for load in loads:
+        if isinstance(load, BoilerBufferLoad):
+            return load
+    return None
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -8278,7 +8299,7 @@ class ShadowRunner:
         comfort_c: float | None = None,
     ) -> BoilerIntent | None:
         """Intent for this quarter from the fresh plan's boiler row, or None."""
-        boiler = getattr(inputs, "boiler", None)
+        boiler = _planned_boiler(inputs)
         plan = getattr(outcome, "plan", None)
         loads = getattr(plan, "loads", None)
         if (
@@ -8290,7 +8311,7 @@ class ShadowRunner:
         ):
             return None
         intent = boiler_intent(
-            float(loads["boiler_buffer"][0]),
+            max(0.0, float(loads["boiler_buffer"][0])),
             self._boiler_intent,
             now=now,
             low_c=boiler.t_min_c,
@@ -8326,7 +8347,7 @@ class ShadowRunner:
         )
         try:
             await self._release_on_gate_close(coordinator, now)
-            boiler = getattr(inputs, "boiler", None)
+            boiler = _planned_boiler(inputs)
             if boiler is None:
                 return
             intent = (
