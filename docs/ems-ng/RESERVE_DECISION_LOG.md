@@ -33,6 +33,8 @@ Every entry has the same keys:
 | `value` | reserve level in percent (writes, decisions, refusals) or SoC in percent (`charge_not_started`); null when unknown |
 | `source` | what produced it, see below |
 | `benefit_eur` | estimated benefit in EUR of the plan step behind a `financial_decision` or `release_withheld`; null otherwise or when unknown |
+| `benefit_basis` | only on a `financial_decision` with a benefit: `gate`, the figure the write gate used; the entry's `at` is the time of that benefit |
+| `benefit_at` | only on write rows (`write_<kind>`) whose round had a benefit: ISO time of the round that computed `benefit_eur`; absent (null) when that round had no benefit |
 | `reason` | why: decision reason, refusal reason, or the not-started reason |
 | `quarter_start` | ISO start of the quarter for `charge_not_started`; null otherwise |
 
