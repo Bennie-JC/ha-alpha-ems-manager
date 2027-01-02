@@ -108,3 +108,22 @@ def test_no_home_assistant_import_or_service_call():
         if isinstance(node, ast.ImportFrom):
             assert not (node.module or "").startswith("homeassistant")
     assert "async_call" not in Path(counter_fill.__file__).read_text()
+
+
+@pytest.mark.parametrize(
+    ("samples", "reason"),
+    [
+        ([s(0, 10.0), s(20, 9.0), s(45, 10.0)], "counter_reset"),
+        ([s(0, 10.0), s(60, 12.0)], "counter_gap"),
+        ([], "counter_missing"),
+    ],
+)
+def test_detail_names_the_failed_direction_sub_reason(samples, reason):
+    r = fill_quarter(samples, GOOD_D, START, END)
+    assert r.detail == {"charge": reason}
+    both = fill_quarter(samples, samples, START, END)
+    assert both.detail == {"charge": reason, "discharge": reason}
+
+
+def test_detail_is_none_when_both_directions_fill():
+    assert fill_quarter(GOOD_C, GOOD_D, START, END).detail is None

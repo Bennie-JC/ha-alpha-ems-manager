@@ -4189,6 +4189,22 @@ def _fill_reasons(fill: Any) -> str:
     return ",".join(dict.fromkeys(reasons))
 
 
+def _counter_detail(fill: Any) -> dict[str, str] | None:
+    """Sub-reason per direction that ended as ``counter_unavailable``, or None."""
+    detail = getattr(fill, "detail", None)
+    if not isinstance(detail, dict):
+        return None
+    out = {
+        name: sub
+        for name, sub, reason in (
+            ("charge", detail.get("charge"), fill.charge_reason),
+            ("discharge", detail.get("discharge"), fill.discharge_reason),
+        )
+        if sub and reason == REASON_COUNTER_UNAVAILABLE
+    }
+    return out or None
+
+
 def _fill_has_numbers(fill: Any) -> bool:
     """True when a counter fill holds a value for at least one direction."""
     return fill.charge_kwh is not None or fill.discharge_kwh is not None
@@ -6764,6 +6780,7 @@ class ShadowRunner:
                 discharge_kwh=values[1],
                 charge_reason=reasons[0],
                 discharge_reason=reasons[1],
+                detail=fill.detail,
             )
         except Exception:
             _LOGGER.debug("Counter fill failed", exc_info=True)
@@ -6980,6 +6997,9 @@ class ShadowRunner:
                         [*(record["reason"] or "").split(","), *fill_reasons.split(",")]
                     )
                 ).strip(",")
+            detail = None if fill is None else _counter_detail(fill)
+            if detail:
+                record["counter_detail"] = detail
             local = start.astimezone(tz if tz is not None else UTC)
             day, key = local.date().isoformat(), local.strftime("%H:%M")
             current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
@@ -6998,11 +7018,14 @@ class ShadowRunner:
     def _backfill_counter_quarters(
         self, coordinator: Any, now: datetime, tz: Any
     ) -> None:
-        """Complete ``counter_pending`` quarters once the counter catches up.
+        """Complete ``counter_pending`` and ``counter_unavailable`` quarters.
 
         Record only, once per closed quarter. The pending quarters are the
-        allocation records whose reason holds ``counter_pending``; the evidence
-        store is the only state, so a restart loses nothing. A quarter within
+        allocation records whose reason holds ``counter_pending`` or
+        ``counter_unavailable``; the evidence store is the only state, so a
+        restart loses nothing. A ``counter_unavailable`` record is retried only
+        inside the window and is not rewritten when its reason is unchanged. A
+        quarter within
         the last ``COUNTER_BACKFILL_WINDOW_QUARTERS`` is filled from the counter
         samples when they reach its end (a partly pending one stays
         replaceable); an older one still pending gets ``counter_unavailable``.
@@ -7031,13 +7054,16 @@ class ShadowRunner:
                 if not isinstance(old, dict):
                     continue
                 tokens = str(old.get("reason") or "").split(",")
-                if REASON_COUNTER_PENDING not in tokens:
+                pending = REASON_COUNTER_PENDING in tokens
+                if not (pending or REASON_COUNTER_UNAVAILABLE in tokens):
                     continue
                 if not (
                     is_reason_only(old) or old.get("source") == SOURCE_COUNTER_DELTA
                 ):
                     continue  # a booked record is never replaced
                 if age > COUNTER_BACKFILL_WINDOW_QUARTERS:
+                    if not pending:
+                        continue  # an expired record is left as it is
                     kept = [t for t in tokens if t and t != REASON_COUNTER_PENDING]
                     kept.append(REASON_COUNTER_UNAVAILABLE)
                     expired = {
@@ -7068,8 +7094,15 @@ class ShadowRunner:
                         steps["soc_start_source"],
                         steps["soc_end_source"],
                     )
-                elif REASON_COUNTER_PENDING not in _fill_reasons(fill):
+                elif REASON_COUNTER_PENDING not in _fill_reasons(
+                    fill
+                ) and _fill_reasons(fill) != old.get("reason"):
                     resolved = {**old, "reason": _fill_reasons(fill)}
+                    detail = _counter_detail(fill)
+                    if detail:
+                        resolved["counter_detail"] = detail
+                    else:
+                        resolved.pop("counter_detail", None)
                     evidence.merge_section(
                         day,
                         SECTION_BATTERY_ALLOCATION,
@@ -7135,6 +7168,9 @@ class ShadowRunner:
             record["reason"] = ",".join(
                 dict.fromkeys([*(record["reason"] or "").split(","), extra])
             ).strip(",")
+        detail = _counter_detail(fill)
+        if detail:
+            record["counter_detail"] = detail
         local = start.astimezone(tz if tz is not None else UTC)
         day, key = local.date().isoformat(), local.strftime("%H:%M")
         current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
