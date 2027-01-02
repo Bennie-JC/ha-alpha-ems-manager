@@ -130,3 +130,16 @@ def test_full_coverage_is_meter_and_never_calls_the_fill(monkeypatch) -> None:  
     assert rec["source"] == "meter"
     assert rec["counter_battery_charge_kwh"] is None
     store.feed_quarter.assert_called_once()
+
+
+def test_feed_pass_runs_the_counter_backfill_once_per_quarter(monkeypatch) -> None:
+    calls = []
+    original = ems_runner.ShadowRunner._backfill_counter_quarters
+
+    def spy(self, coordinator, now, tz):
+        calls.append(now)
+        return original(self, coordinator, now, tz)
+
+    monkeypatch.setattr(ems_runner.ShadowRunner, "_backfill_counter_quarters", spy)
+    _run(_samples())
+    assert len(calls) == 16  # the method itself runs its pass once per quarter

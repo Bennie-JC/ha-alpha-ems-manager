@@ -4166,6 +4166,8 @@ def apply_strategy(
 _QUARTER = timedelta(minutes=15)
 #: A quarter-boundary SoC sample counts only when taken this soon after the
 #: boundary (about one call cycle); a later one would misstate the boundary.
+#: Closed quarters a ``counter_pending`` record waits for the lagging counter.
+COUNTER_BACKFILL_WINDOW_QUARTERS = 4
 _ALLOC_SOC_TOLERANCE = timedelta(minutes=2)
 #: Fallback for a quarter boundary without a sample inside the tolerance: the
 #: nearest sample on either side within this bound (record only, ``soc_source``).
@@ -4915,6 +4917,7 @@ class ShadowRunner:
     _pv_acc: dict[datetime, list[float]] = field(default_factory=dict, init=False)
     _pv_last_sample: datetime | None = field(default=None, init=False)
     _pv_first_quarter: datetime | None = field(default=None, init=False)
+    _backfill_last_quarter: datetime | None = field(default=None, init=False)
     _alloc_export: dict[datetime, float] = field(default_factory=dict, init=False)
     # Record-only: SoC (kWh) sampled at the first call inside each quarter.
     _alloc_soc: dict[datetime, float] = field(default_factory=dict, init=False)
@@ -6697,6 +6700,7 @@ class ShadowRunner:
                             reason=REASON_NOT_FED,
                         )
                 quarter += step
+            self._backfill_counter_quarters(coordinator, now, tz)
         except Exception:
             _LOGGER.debug("Purchase value feed failed", exc_info=True)
 
@@ -6988,6 +6992,89 @@ class ShadowRunner:
             )
         except Exception:
             _LOGGER.debug("Battery allocation record failed", exc_info=True)
+
+    def _backfill_counter_quarters(
+        self, coordinator: Any, now: datetime, tz: Any
+    ) -> None:
+        """Complete ``counter_pending`` quarters once the counter catches up.
+
+        Record only, once per closed quarter. The pending quarters are the
+        allocation records whose reason holds ``counter_pending``; the evidence
+        store is the only state, so a restart loses nothing. A quarter within
+        the last ``COUNTER_BACKFILL_WINDOW_QUARTERS`` is filled from the counter
+        samples when they reach its end (a partly pending one stays
+        replaceable); an older one still pending gets ``counter_unavailable``.
+        A booked (meter) record is never replaced and the purchase value store
+        is never fed. Never raises.
+        """
+        try:
+            evidence = getattr(coordinator, "evidence_store", None)
+            if evidence is None:
+                return
+            current = _quarter_floor(now)
+            if self._backfill_last_quarter == current:
+                return
+            self._backfill_last_quarter = current
+            step = timedelta(minutes=15)
+            store = getattr(coordinator, "purchase_value_store", None)
+            pre = getattr(store, "buckets", None)
+            for age in range(1, 97):
+                quarter = current - age * step
+                local = quarter.astimezone(UTC).astimezone(
+                    tz if tz is not None else UTC
+                )
+                day, key = local.date().isoformat(), local.strftime("%H:%M")
+                section = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
+                old = ((section or {}).get("quarters") or {}).get(key)
+                if not isinstance(old, dict):
+                    continue
+                tokens = str(old.get("reason") or "").split(",")
+                if REASON_COUNTER_PENDING not in tokens:
+                    continue
+                if not (
+                    is_reason_only(old) or old.get("source") == SOURCE_COUNTER_DELTA
+                ):
+                    continue  # a booked record is never replaced
+                if age > COUNTER_BACKFILL_WINDOW_QUARTERS:
+                    kept = [t for t in tokens if t and t != REASON_COUNTER_PENDING]
+                    kept.append(REASON_COUNTER_UNAVAILABLE)
+                    expired = {
+                        **old,
+                        "reason": ",".join(dict.fromkeys(kept)),
+                    }
+                    evidence.merge_section(
+                        day,
+                        SECTION_BATTERY_ALLOCATION,
+                        merge_allocation_quarter(section, key, expired),
+                    )
+                    continue
+                fill = self._counter_fill(coordinator, quarter, None)
+                if fill is None:
+                    continue
+                if _fill_has_numbers(fill):
+                    steps = self._boundary_socs(quarter, step)
+                    self._record_counter_fill(
+                        evidence,
+                        quarter,
+                        tz,
+                        pre,
+                        None,
+                        fill,
+                        None,
+                        steps["soc_start_kwh"],
+                        steps["soc_end_kwh"],
+                        steps["soc_start_source"],
+                        steps["soc_end_source"],
+                    )
+                elif REASON_COUNTER_PENDING not in _fill_reasons(fill):
+                    resolved = {**old, "reason": _fill_reasons(fill)}
+                    evidence.merge_section(
+                        day,
+                        SECTION_BATTERY_ALLOCATION,
+                        merge_allocation_quarter(section, key, resolved),
+                    )
+        except Exception:
+            _LOGGER.debug("Counter backfill failed", exc_info=True)
 
     def _record_counter_fill(
         self,
