@@ -10,6 +10,9 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import backup_reserve as br
 from custom_components.alpha_ems_manager.backup_reserve import BackupReserveWriter
+from custom_components.alpha_ems_manager.const import (
+    RESERVE_WRITE_LIFETIME_STORAGE_KEY,
+)
 from custom_components.alpha_ems_manager.diagnostics import backup_reserve_block
 from custom_components.alpha_ems_manager.ems_reserve_write_lifetime_store import (
     ReserveWriteLifetimeStore,
@@ -167,3 +170,108 @@ def test_block_without_a_counter_has_the_fields() -> None:
     assert block["lifetime_writes_total"] == 0
     assert block["lifetime_warning"] is False
     assert br.LIFETIME_FIELDS_EMPTY.keys() <= block.keys()
+
+
+async def test_counters_differ_by_scope_ledger_vs_flash_wear(
+    hass: HomeAssistant,
+) -> None:
+    """writes_total is the ledger (since the writer existed); the lifetime
+    store counts only writes recorded after it existed: scope, not loss."""
+    hub = _Hub()
+    writer = BackupReserveWriter(read=hub.read, write=hub.write, settle_s=0)
+    writer._real.total = 77  # restored ledger from before the lifetime store
+    store = ReserveWriteLifetimeStore(hass, "e1")
+    writer.lifetime_store = store
+    await _step(writer, 1000.0, 40.0)
+    block = backup_reserve_block(writer, "2026-06-30T10:00:00+00:00")
+    assert block["writes_total"] == 78
+    assert block["lifetime_writes_total"] == 1
+    assert block["lifetime_counting_since"] == "2026-06-30"
+
+
+async def test_seed_without_document_uses_ledger_total(hass: HomeAssistant) -> None:
+    store = ReserveWriteLifetimeStore(hass, "e1")
+    await store.async_load()
+    assert store.had_document is False
+    assert store.seed(77, TODAY) is True
+    assert store.total == 77
+    assert store.since == TODAY
+    assert store.days == {}
+    assert store.average_30d(TODAY) == 0.0
+    assert store.seed(99, TODAY) is False
+    assert store.total == 77
+
+
+async def test_seed_with_ledger_zero_keeps_total_zero(hass: HomeAssistant) -> None:
+    store = ReserveWriteLifetimeStore(hass, "e1")
+    await store.async_load()
+    store.seed(0, TODAY)
+    assert store.total == 0
+    assert store.since == TODAY
+
+
+async def test_seed_leaves_an_existing_document_alone(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    key = RESERVE_WRITE_LIFETIME_STORAGE_KEY.format(entry_id="e1")
+    hass_storage[key] = {
+        "version": 1,
+        "key": key,
+        "data": {"total": 0, "days": {}},
+    }
+    store = ReserveWriteLifetimeStore(hass, "e1")
+    await store.async_load()
+    assert store.had_document is True
+    assert store.seed(77, TODAY) is False
+    assert store.total == 0
+    assert store.since is None
+
+
+async def test_since_round_trip_and_old_document(hass: HomeAssistant) -> None:
+    store = ReserveWriteLifetimeStore(hass, "e1")
+    store.record_write(TODAY)
+    assert store.since == TODAY
+    assert store._data()["since"] == TODAY
+    store.since = "2026-01-01"
+    await store.async_flush()
+    fresh = ReserveWriteLifetimeStore(hass, "e1")
+    await fresh.async_load()
+    assert fresh.since == "2026-01-01"
+    assert fresh.total == 1
+    assert fresh.days == {TODAY: 1}
+    assert fresh.had_document is True
+
+
+async def test_old_document_without_since_derives_from_days(
+    hass: HomeAssistant,
+) -> None:
+    store = ReserveWriteLifetimeStore(hass, "e1")
+    await store._store.async_save({"total": 5, "days": {_day(3): 2, TODAY: 3}})
+    fresh = ReserveWriteLifetimeStore(hass, "e1")
+    await fresh.async_load()
+    assert fresh.had_document is True
+    assert fresh.since == _day(3)
+    assert fresh.total == 5
+    assert fresh.days == {_day(3): 2, TODAY: 3}
+    empty = ReserveWriteLifetimeStore(hass, "e2")
+    await empty._store.async_save({"total": 0, "days": {}})
+    await empty.async_load()
+    assert empty.had_document is True
+    assert empty.since is None
+
+
+def test_empty_fallback_has_counting_since() -> None:
+    assert br.LIFETIME_FIELDS_EMPTY["lifetime_counting_since"] is None
+    assert backup_reserve_block(None)["lifetime_counting_since"] is None
+
+
+async def test_setup_seeds_the_store_once_from_the_ledger(
+    hass: HomeAssistant, setup_integration
+) -> None:
+    """Through async_setup_entry: a fresh entry has no document, so the store
+    is seeded from the (restored) ledger total; the setup ledger here is 0."""
+    coordinator = setup_integration.runtime_data
+    store = coordinator.reserve_write_lifetime_store
+    assert store.had_document is True
+    assert store.since is not None
+    assert store.total == coordinator.backup_reserve.ledger_total
