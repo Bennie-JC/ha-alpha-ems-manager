@@ -423,3 +423,15 @@ def test_single_airco_keeps_the_legacy_name_and_load() -> None:
     listed = b.build_problem_inputs(_snap(aircos=(_inputs(10.0),))).inputs.problem
     assert one.loads == listed.loads
     assert one.loads[0].spec.name == "airco"
+
+
+def test_loads_carry_room_id_per_unit():
+    res = b.build_problem_inputs(
+        _snap(aircos=(_inputs(10.0), _inputs(10.0)), airco_room_ids=("a", "b"))
+    )
+    loads = [x for x in res.inputs.problem.loads if isinstance(x, AircoLoad)]
+    assert [(x.name, x.room_id) for x in loads] == [("airco", "a"), ("airco_2", "b")]
+
+
+def test_single_airco_load_has_no_room_id():
+    assert _airco(10.0).room_id is None

@@ -582,3 +582,30 @@ def test_since_install_start_is_local_midnight_as_utc():
     ny = since_install_start(ZoneInfo("America/New_York"))
     assert ny == datetime(2027, 1, 2, 5, 0, tzinfo=UTC)
     assert ny != ams
+
+
+def test_double_count_rejected_detail_is_capped_and_counts_unchanged() -> None:
+    items = [
+        {
+            "day": f"2027-01-{d:02d}",
+            "reason": "no_actual",
+            "quarters_overlap": d,
+            "needed": 72,
+            "n_expected": 96,
+        }
+        for d in range(1, 10)
+    ]
+    items.insert(3, {"day": "2027-01-99", "reason": "bogus"})
+    items.append({"day": "2026-12-31", "reason": "no_plan"})
+    plain = double_count_verdict(
+        [], rejections=[{"reason": i["reason"]} for i in items]
+    )
+    out = double_count_verdict([], rejections=items)
+    detail = out["rejected_detail"]
+    assert len(detail) == 7
+    assert detail[-1] == {"day": "2026-12-31", "reason": "no_plan"}
+    assert detail[-2]["quarters_overlap"] == 9
+    assert all(d["reason"] != "bogus" for d in detail)
+    for key in ("rejections", "dominant_rejection", "days_valid", "verdict", "reason"):
+        assert out[key] == plain[key]
+    assert double_count_verdict([])["rejected_detail"] == []

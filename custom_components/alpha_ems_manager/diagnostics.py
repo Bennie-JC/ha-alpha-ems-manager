@@ -38,7 +38,11 @@ from .backup_reserve import (
     FINANCIAL_RESTORE_RESERVED_WRITES,
     LIFETIME_FIELDS_EMPTY,
 )
-from .boiler_write import read_setpoint_c, resolve_boiler_entity
+from .boiler_write import (
+    boiler_control_status,
+    read_setpoint_c,
+    resolve_boiler_entity,
+)
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BOILER_EXPORT_MAX_DAYS,
@@ -1503,7 +1507,11 @@ def _boiler_readback_capability(coordinator: Any) -> dict[str, Any]:
 def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     """Why the plan does or does not hold a boiler row. Read only, no entity ids.
 
-    ``reason`` is exactly one of planning_off, invalid_options,
+    ``state``/``reason`` come from the writer outcome when the plan holds rows
+    (``boiler_control_status``): ``not_executed`` with the writer status,
+    ``writer_never_ran`` or ``restored_no_run``; ``plan_reason`` keeps the
+    plan-derived reason and ``writer_detail`` the last writer detail.
+    ``plan_reason`` is exactly one of planning_off, invalid_options,
     no_temperature_signal, legionella_unreachable, no_solve_yet, solver_failed,
     boiler_not_modelled, zero_rows and planned. ``boiler_not_modelled`` means the
     solve was ok but the boiler is not in the plan (``rows`` is ``None``);
@@ -1538,9 +1546,14 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     else:
         reason = "planned"
     planned = reason == "planned"
+    control = boiler_control_status(
+        getattr(runner, "boiler_write", None), reason, state
+    )
     return {
-        "state": state,
-        "reason": reason,
+        "state": control.state,
+        "reason": control.reason,
+        "plan_reason": reason,
+        "writer_detail": control.detail,
         "rows": rows if planned else None,
         "first_quarter": summary.get("first_quarter") if planned else None,
         "last_quarter": summary.get("last_quarter") if planned else None,

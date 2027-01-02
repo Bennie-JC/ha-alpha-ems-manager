@@ -1453,6 +1453,7 @@ def _airco_load(
     steps: int,
     pv_kwh: Sequence[float] | None = None,
     name: str = "airco",
+    room_id: str | None = None,
 ) -> AircoLoad | None:
     """One ``AircoLoad`` with heat/cool gated by the outdoor thresholds."""
     if airco is None or len(airco.t_out_c) < steps:
@@ -1492,6 +1493,7 @@ def _airco_load(
         cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
         gain_c=_solar_gain(pv_kwh, airco.solar_gain_c_per_step, steps),
         name=name,
+        room_id=room_id,
         **band,
         **cop,
     )
@@ -1552,7 +1554,8 @@ def snapshot_devices(
     for i, unit in enumerate(units):
         name = airco_load_name(i)
         try:
-            load = _airco_load(unit, steps, pv, name)
+            room_id = snap.airco_room_ids[i] if i < len(snap.airco_room_ids) else None
+            load = _airco_load(unit, steps, pv, name, room_id=room_id)
         except Exception as err:
             _LOGGER.warning("Airco load left out of the plan: %s", type(err).__name__)
             if failed is not None:

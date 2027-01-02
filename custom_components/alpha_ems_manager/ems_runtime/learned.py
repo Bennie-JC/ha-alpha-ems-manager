@@ -79,6 +79,7 @@ from ..ems.forecast.inverter_profiles import (
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.load_components import ComponentBias
 from ..ems.forecast.load_metric import (
+    REJECTION_DETAIL_KEYS,
     REJECTION_REASONS,
     min_quarters_for_day,
     since_install_start,
@@ -1141,7 +1142,15 @@ def restore_load_alignment(coord: Any) -> dict[str, Any]:
         rejected = stored.get(REJECTED_DAYS_KEY)
         state[REJECTED_DAYS_KEY] = (
             [
-                {"day": str(r["day"]), "reason": r["reason"]}
+                {
+                    "day": str(r["day"]),
+                    "reason": r["reason"],
+                    **{
+                        k: r[k]
+                        for k in REJECTION_DETAIL_KEYS
+                        if k in r and (r[k] is None or (type(r[k]) is int))
+                    },
+                }
                 for r in rejected
                 if isinstance(r, dict)
                 and "day" in r
@@ -1289,12 +1298,16 @@ def record_alignment_series(
         _LOGGER.debug("EMS load alignment not recorded (%s)", err)
 
 
-def _reject_day(state: dict[str, Any], day: date, reason: str) -> None:
+def _reject_day(
+    state: dict[str, Any],
+    day: date,
+    reason: str,
+    detail: Mapping[str, int | None] | None = None,
+) -> None:
     kept = state.get(REJECTED_DAYS_KEY)
     kept = kept if isinstance(kept, list) else []
-    state[REJECTED_DAYS_KEY] = [*kept, {"day": day.isoformat(), "reason": reason}][
-        -ALIGNMENT_ROWS:
-    ]
+    item = {"day": day.isoformat(), "reason": reason, **(detail or {})}
+    state[REJECTED_DAYS_KEY] = [*kept, item][-ALIGNMENT_ROWS:]
 
 
 def _alignment_row(
@@ -1315,21 +1328,42 @@ def _alignment_row(
         else {}
     )
     full = _full_day_quarters(day, tz)
-    if not mine:
-        _reject_day(state, day, "no_plan")
-        return None
     quarters = acc.get("quarters")
+    tolerant = getattr(coord.config, "tolerate_role_gaps", False) is True
+    needed = (
+        min_quarters_for_day(full, tolerant=tolerant)
+        if isinstance(quarters, dict)
+        else full
+    )
+    planned = len(mine)
+    actual_count = (
+        sum(1 for k in quarters if _local_day(k, tz) == day)
+        if isinstance(quarters, dict)
+        else None
+    )
+
+    def _detail(overlap: int) -> dict[str, int | None]:
+        return {
+            "quarters_planned": planned,
+            "quarters_actual": actual_count,
+            "quarters_overlap": overlap,
+            "needed": needed,
+            "n_expected": full,
+        }
+
+    if not mine:
+        _reject_day(state, day, "no_plan", _detail(0))
+        return None
     if isinstance(quarters, dict):
         # Same-quarter comparison: a quarter seen on one side only is ignored.
         mine = {k: v for k, v in mine.items() if k in quarters}
-        tolerant = getattr(coord.config, "tolerate_role_gaps", False) is True
-        if len(mine) < min_quarters_for_day(full, tolerant=tolerant):
-            _reject_day(state, day, "no_actual")
+        if len(mine) < needed:
+            _reject_day(state, day, "no_actual", _detail(len(mine)))
             return None
         actual = sum(float(quarters[k]) for k in mine)
     else:  # accumulator from before the per-quarter map: strict full day
         if len(mine) != full or int(acc["n"]) != full:
-            _reject_day(state, day, "no_actual")
+            _reject_day(state, day, "no_actual", _detail(len(mine)))
             return None
         actual = float(acc["actual_kwh"])
     lp = sum(v[0] for v in mine.values())

@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "0728bcb060bc2ea5e95d2acbf645a780c4a9880bad4153ec2ba6d422c015f45b"
+FULL_HASH = "a7f306a90f0d9b449314696be23c2d2e9deefe07f044bb83740fc40721f94e00"
 
 
 class _Entry:
@@ -1439,6 +1439,12 @@ def test_payback_boiler_card_shows_the_real_control_state(language):
     off = _render(content, states, {boiler: {**attrs, "control_state": "shadow"}})
     assert TITLES[language]["payback_control_shadow"] in off
     assert TITLES[language]["payback_control_active"] not in off
+    idle = _render(
+        content, states, {boiler: {**attrs, "control_state": "not_executed"}}
+    )
+    assert TITLES[language]["payback_control_not_executed"] in idle
+    assert TITLES[language]["payback_control_active"] not in idle
+    assert TITLES[language]["payback_control_shadow"] not in idle
     missing = _render(content, states, {boiler: attrs})
     assert TITLES[language]["payback_control_active"] not in missing
     assert TITLES[language]["payback_control_shadow"] not in missing
