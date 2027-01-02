@@ -7,8 +7,9 @@ writes to a device.
 
 Timestamps are timezone-aware and kept in UTC. Only finite, non-negative values
 are stored. A sample whose value equals the last one is dropped while the last
-sample is younger than ``DEDUPE_INTERVAL``. The buffer is bounded in time
-(``MAX_AGE``) and in count (``MAX_SAMPLES`` per counter).
+sample is younger than ``DEDUPE_INTERVAL`` and lies in the same quarter hour
+(the first sample of a quarter is always kept, as a boundary anchor). The
+buffer is bounded in time (``MAX_AGE``) and in count (``MAX_SAMPLES`` per counter).
 """
 
 from __future__ import annotations
@@ -36,6 +37,11 @@ def _clean_value(value: Any) -> float | None:
     return number
 
 
+def _quarter_of(ts: datetime) -> datetime:
+    """Start of the UTC quarter hour that contains ``ts``."""
+    return ts.replace(minute=ts.minute - ts.minute % 15, second=0, microsecond=0)
+
+
 class CounterSamples:
     """Bounded per-counter sample buffer with a JSON round trip."""
 
@@ -53,7 +59,13 @@ class CounterSamples:
             last_ts, last_value = rows[-1]
             if ts <= last_ts:
                 return False
-            if number == last_value and ts - last_ts < DEDUPE_INTERVAL:
+            if (
+                number == last_value
+                and ts - last_ts < DEDUPE_INTERVAL
+                and _quarter_of(ts) == _quarter_of(last_ts)
+            ):
+                # Same quarter and unchanged: dropped. The first sample of a new
+                # quarter is kept even when unchanged (quarter-boundary anchor).
                 return False
         rows.append((ts, number))
         self._prune(rows)

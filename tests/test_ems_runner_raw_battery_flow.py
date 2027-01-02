@@ -477,7 +477,7 @@ class _BackfillEvidence:
         return (section.get("quarters") or {}).get(start.strftime("%H:%M"))
 
 
-def _backfill_setup(*, booked: bool = False):
+def _backfill_setup(*, booked: bool = False, reason: str = "counter_pending"):
     from custom_components.alpha_ems_manager.alphaess_device import (
         SENSOR_BATTERY_TOTAL_CHARGE,
         SENSOR_BATTERY_TOTAL_DISCHARGE,
@@ -502,7 +502,7 @@ def _backfill_setup(*, booked: bool = False):
         rec = build_allocation_record(
             T0, None, None, None, buckets.BucketState(), None, None, None
         )
-        rec["reason"] = "counter_pending"
+        rec["reason"] = reason
     from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
         merge_allocation_quarter,
     )
@@ -583,6 +583,36 @@ def test_backfill_never_replaces_a_booked_record() -> None:
     store.feed_quarter.assert_not_called()
 
 
+def test_backfill_retries_counter_unavailable_inside_the_window() -> None:
+    runner, coord, ev, store, add = _backfill_setup(reason="counter_unavailable")
+    add(15)  # AC-1: the samples now bracket the quarter
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=30), UTC)
+    rec = ev.quarter(T0)
+    assert rec["source"] == "counter_delta"
+    assert rec["counter_battery_charge_kwh"] == pytest.approx(0.5)
+    store.feed_quarter.assert_not_called()
+
+
+def test_backfill_leaves_old_counter_unavailable_untouched() -> None:
+    runner, coord, ev, _store, add = _backfill_setup(reason="counter_unavailable")
+    add(15)
+    ev.merge_section = MagicMock(wraps=ev.merge_section)  # AC-2
+    before = dict(ev.quarter(T0))
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=75), UTC)
+    ev.merge_section.assert_not_called()
+    assert ev.quarter(T0) == before
+
+
+def test_backfill_does_not_rewrite_unchanged_counter_unavailable() -> None:
+    runner, coord, ev, _store, add = _backfill_setup(reason="counter_unavailable")
+    add(10)  # unfillable: samples stop short of the quarter end
+    ev.merge_section = MagicMock(wraps=ev.merge_section)  # AC-4
+    for minutes in (30, 45):
+        runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=minutes), UTC)
+    ev.merge_section.assert_not_called()
+    assert ev.quarter(T0)["reason"] == "counter_unavailable"
+
+
 async def test_row_takes_counter_fill_from_the_allocation_record(hass: Any) -> None:
     store = EmsEvidenceStore(hass, "e", now=lambda: T0)
     await store.async_load()
@@ -651,3 +681,39 @@ def test_quarter_without_any_measurement_is_still_unknown_flow() -> None:
     entry = day.entries()[_key(1)]
     assert entry["reason"] == "unknown_flow"
     assert entry["charge_dc_kwh"] is None
+
+
+def test_counter_unavailable_record_keeps_the_sub_reason_as_counter_detail() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        SENSOR_BATTERY_TOTAL_CHARGE,
+    )
+
+    runner, coord, ev, _store, _add = _backfill_setup()
+    # Charge counter drops inside the quarter (reset); discharge has no samples.
+    for minute, value in ((0, 5.0), (10, 4.0), (20, 6.0)):
+        coord.counter_samples.add(
+            SENSOR_BATTERY_TOTAL_CHARGE, T0 + timedelta(minutes=minute), value
+        )
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=30), UTC)
+    rec = ev.quarter(T0)
+    assert rec["reason"] == "counter_unavailable"  # AC-3: token unchanged
+    assert rec["counter_detail"] == {  # AC-1
+        "charge": "counter_reset",
+        "discharge": "counter_missing",
+    }
+
+
+def test_merge_allocation_quarter_keeps_counter_detail() -> None:  # AC-4
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        merge_allocation_quarter,
+    )
+
+    rec = build_allocation_record(
+        T0, None, None, None, buckets.BucketState(), None, None, None
+    )
+    rec["reason"] = "counter_unavailable"
+    rec["counter_detail"] = {"charge": "counter_gap"}
+    merged = merge_allocation_quarter(None, "10:00", rec)
+    assert merged["quarters"]["10:00"]["counter_detail"] == {"charge": "counter_gap"}
+    again = merge_allocation_quarter(merged, "10:00", rec)
+    assert again["quarters"]["10:00"] == rec

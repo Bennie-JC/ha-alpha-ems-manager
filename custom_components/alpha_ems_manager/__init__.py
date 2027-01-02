@@ -939,6 +939,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     coordinator.write_budget_shadow_store = write_budget_shadow_store
     reserve_lifetime_store = ReserveWriteLifetimeStore(hass, entry.entry_id)
     await reserve_lifetime_store.async_load()
+    # One-time seed: the ledger (writes_total) counted before this store existed.
+    reserve_lifetime_store.seed(
+        coordinator.backup_reserve.ledger_total,
+        dt_util.now().date().isoformat(),
+    )
     coordinator.reserve_write_lifetime_store = reserve_lifetime_store
     coordinator.backup_reserve.lifetime_store = reserve_lifetime_store
     plan_error_store = BoilerPlanErrorStore(hass, entry.entry_id)

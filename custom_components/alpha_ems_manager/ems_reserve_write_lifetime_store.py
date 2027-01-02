@@ -1,7 +1,8 @@
 """Lifetime write counter of the backup reserve register.
 
 One ``.storage`` document per entry, ``{"total": int, "days": {day: count}}``:
-every successful backup-reserve write since the first one, plus the per-day counts of
+every successful backup-reserve write counted here (flash wear, since ``since``;
+seeded once from the ledger total when no document existed), plus the per-day counts of
 the last ``RESERVE_WRITE_LIFETIME_KEEP_DAYS`` days. Diagnostics and a WARNING
 only: nothing here reads back into a plan or write path, and counting never
 writes to the inverter (storage only, delayed save). A document that cannot be
@@ -75,15 +76,22 @@ class ReserveWriteLifetimeStore:
         )
         self.total: int = 0
         self.days: dict[str, int] = {}
+        #: First day a write was counted here (ISO day) or None.
+        self.since: str | None = None
+        #: True only when a stored document (a dict) was loaded.
+        self.had_document: bool = False
         self._warned = False
 
     async def async_load(self) -> None:
         """Load the document; any problem leaves the store empty."""
         self.total = 0
         self.days = {}
+        self.since = None
+        self.had_document = False
         try:
             raw = await self._store.async_load()
             if isinstance(raw, dict):
+                self.had_document = True
                 total = raw.get("total")
                 if isinstance(total, int) and not isinstance(total, bool):
                     self.total = max(total, 0)
@@ -93,9 +101,19 @@ class ReserveWriteLifetimeStore:
                         if isinstance(value, int) and not isinstance(value, bool):
                             self.days[str(key)] = max(value, 0)
                     self.days = _prune(self.days)
+                since = raw.get("since")
+                if isinstance(since, str):
+                    try:
+                        self.since = date.fromisoformat(since).isoformat()
+                    except ValueError:
+                        self.since = None
+                if self.since is None and self.days:
+                    self.since = min(self.days)
         except Exception as err:  # diagnostics only: never block setup
             self.total = 0
             self.days = {}
+            self.since = None
+            self.had_document = False
             _LOGGER.warning(
                 "Reserve write lifetime store could not be read (%s); starting empty",
                 type(err).__name__,
@@ -110,6 +128,8 @@ class ReserveWriteLifetimeStore:
     def record_write(self, today: str) -> None:
         """Count one successful write and log one WARNING per crossing."""
         self.total += 1
+        if self.since is None:
+            self.since = today
         self.days[today] = self.days.get(today, 0) + 1
         self.days = _prune(self.days)
         self.schedule_save()
@@ -130,7 +150,21 @@ class ReserveWriteLifetimeStore:
 
     def _data(self) -> dict[str, Any]:
         self.days = _prune(self.days)
-        return {"total": self.total, "days": dict(self.days)}
+        data: dict[str, Any] = {"total": self.total, "days": dict(self.days)}
+        if self.since is not None:
+            data["since"] = self.since
+        return data
+
+    def seed(self, ledger_total: int, today: str) -> bool:
+        """One-time seed from the ledger total when no document was stored."""
+        if self.had_document:
+            return False
+        if ledger_total > 0:
+            self.total = ledger_total
+        self.since = today
+        self.had_document = True
+        self.schedule_save()
+        return True
 
     def schedule_save(self) -> None:
         """Save soon (delayed, so a burst of writes is one disk write)."""
@@ -145,4 +179,5 @@ class ReserveWriteLifetimeStore:
         """Delete the stored file and drop the counts (entry removal)."""
         self.total = 0
         self.days = {}
+        self.since = None
         await self._store.async_remove()
