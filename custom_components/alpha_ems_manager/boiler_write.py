@@ -216,6 +216,44 @@ class BoilerWriteState:
         return True
 
 
+@dataclass(frozen=True)
+class BoilerControlStatus:
+    """Boiler control status derived from the writer outcome and the plan."""
+
+    state: str
+    reason: str
+    detail: str | None = None
+
+
+def boiler_control_status(
+    write_state: Any, plan_reason: str, planning_state: str
+) -> BoilerControlStatus:
+    """Derive the boiler control status from the writer outcome; never raises.
+
+    Nothing to execute (planning not active or no planned rows): the planning
+    state and plan reason pass through. Otherwise a last result decides by its
+    status (``written``/``unchanged`` is ``active``/``planned``, any other status
+    is ``not_executed`` with that status as reason) and ``last_written_c`` is not
+    consulted. Without a last result: ``writer_never_ran`` when nothing was
+    written, ``restored_no_run`` when the value came from the store.
+    """
+    try:
+        if planning_state != "active" or plan_reason != "planned":
+            return BoilerControlStatus(planning_state, plan_reason, None)
+        result = write_state.last_result
+        if result is not None:
+            status = str(result.status)
+            detail = result.detail
+            if status in (WRITTEN, UNCHANGED):
+                return BoilerControlStatus("active", "planned", detail)
+            return BoilerControlStatus("not_executed", status, detail)
+        if write_state.last_written_c is None:
+            return BoilerControlStatus("not_executed", "writer_never_ran", None)
+        return BoilerControlStatus("not_executed", "restored_no_run", None)
+    except Exception:
+        return BoilerControlStatus(str(planning_state), str(plan_reason), None)
+
+
 def _parse_utc(value: Any, now: datetime) -> datetime:
     parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is None:
