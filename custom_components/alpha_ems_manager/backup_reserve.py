@@ -54,6 +54,7 @@ LIFETIME_FIELDS_EMPTY: Final = {
     "lifetime_writes_total": 0,
     "writes_per_day_30d": 0.0,
     "lifetime_warning": False,
+    "lifetime_counting_since": None,
 }
 
 MAX_WRITES_PER_DAY: Final = 6
@@ -1863,6 +1864,11 @@ class BackupReserveWriter:
         except ValueError:
             return datetime.now(UTC).date().isoformat()
 
+    @property
+    def ledger_total(self) -> int:
+        """Writes counted by the ledger (``writes_total``), restored at startup."""
+        return int(self._real.total)
+
     def lifetime_fields(self, now_iso: str | None = None) -> dict[str, Any]:
         """Diagnostics fields of the lifetime counter (read only)."""
         store = self.lifetime_store
@@ -1874,6 +1880,7 @@ class BackupReserveWriter:
                 "lifetime_writes_total": store.total,
                 "writes_per_day_30d": round(store.average_30d(today), 2),
                 "lifetime_warning": bool(store.warning(today)),
+                "lifetime_counting_since": getattr(store, "since", None),
             }
         except Exception:
             return dict(LIFETIME_FIELDS_EMPTY)
