@@ -113,6 +113,34 @@ def test_boiler_in_plan_with_no_row_is_zero_rows_with_none_numbers() -> None:
     assert block["reason"] == "zero_rows"
     assert block["solver_status"] == "ok"
     assert all(block[k] is None for k in NUMERIC)
+    comfort = block["comfort"]
+    assert comfort["comfort_penalty_eur_per_c"] == pytest.approx(1.0)
+    assert comfort["t_comfort_c"] is None  # default boiler has no comfort target
+    assert comfort["slack_per_quarter"] is None
+    json.dumps(block)
+
+
+def test_zero_rows_comfort_reports_stored_summary_values() -> None:
+    coord = _coord(SIGNAL, boiler=[0.0] * 96)
+    _solve(coord)
+    stored = coord.ems_shadow.last_boiler_plan_summary()
+    stored.update(comfort_penalty_eur_per_c=1.0, t_comfort_c=55.0)
+    coord.ems_shadow.last_boiler_plan_summary = lambda: stored
+    comfort = _boiler_plan_report(coord)["comfort"]
+    assert comfort == {
+        "comfort_penalty_eur_per_c": 1.0,
+        "t_comfort_c": 55.0,
+        "slack_per_quarter": None,
+    }
+
+
+def test_comfort_is_none_outside_zero_rows() -> None:
+    coord = _coord(SIGNAL, boiler=[0.0, 2.0] + [0.0] * 94)
+    _solve(coord)
+    block = _boiler_plan_report(coord)
+    assert block["plan_reason"] == "planned"
+    assert block["comfort"] is None
+    assert _boiler_plan_report(_coord(SIGNAL))["comfort"] is None
 
 
 def test_boiler_missing_from_plan_is_boiler_not_modelled() -> None:

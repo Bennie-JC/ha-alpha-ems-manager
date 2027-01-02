@@ -5202,7 +5202,19 @@ class ShadowRunner:
             "first_quarter": None,
             "last_quarter": None,
             "planned_kwh": None,
+            "comfort_penalty_eur_per_c": None,
+            "t_comfort_c": None,
         }
+        try:
+            planned_boiler = _planned_boiler(inputs)
+            if planned_boiler is not None:
+                summary["comfort_penalty_eur_per_c"] = float(
+                    planned_boiler.comfort_penalty_eur_per_c
+                )
+                t_comfort = planned_boiler.t_comfort_c
+                summary["t_comfort_c"] = None if t_comfort is None else float(t_comfort)
+        except Exception:
+            _LOGGER.debug("Boiler comfort settings unavailable", exc_info=True)
         try:
             loads = getattr(getattr(outcome, "plan", None), "loads", None)
             if outcome.status == STATUS_OK and isinstance(loads, Mapping):
