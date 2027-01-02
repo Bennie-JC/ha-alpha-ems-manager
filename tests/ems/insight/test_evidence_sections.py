@@ -264,6 +264,9 @@ HISTORY_FIELDS = {
     "raw_battery_charge_kwh",
     "raw_battery_discharge_kwh",
     "raw_battery_command",
+    "raw_battery_source",
+    "counter_battery_charge_kwh",
+    "counter_battery_discharge_kwh",
     "over_limit_samples",
     "over_limit_discharge_kwh",
     "over_limit_charge_kwh",
@@ -1209,3 +1212,31 @@ def test_merge_allocation_never_stores_unknown_loss_without_reason() -> None:
         {"quarters": {"10:00": figured}}, "10:00", _loss_entry(None, None)
     )
     assert kept["quarters"]["10:00"] == figured
+
+
+_COUNTER_KEYS = ("counter_battery_charge_kwh", "counter_battery_discharge_kwh")
+
+
+def test_raw_battery_source_meter_has_no_counter_fields() -> None:
+    row = history_entry(_trace(), raw_flow=(0.0125, 0.0), counter_fill=(0.3, 0.1))
+    assert row["raw_battery_source"] == "meter"
+    assert row["raw_battery_charge_kwh"] == 0.0125
+    assert [row[k] for k in _COUNTER_KEYS] == [None, None]
+
+
+def test_raw_battery_source_counter_delta_keeps_raw_fields_none() -> None:
+    row = history_entry(_trace(), counter_fill=(0.3, 0.0))
+    assert row["raw_battery_source"] == "counter_delta"
+    assert [row[k] for k in _COUNTER_KEYS] == [0.3, 0.0]
+    assert row["raw_battery_charge_kwh"] is None
+    assert row["raw_battery_discharge_kwh"] is None
+    one = history_entry(_trace(), counter_fill=(None, 0.2))
+    assert one["raw_battery_source"] == "counter_delta"
+    assert [one[k] for k in _COUNTER_KEYS] == [None, 0.2]
+
+
+@pytest.mark.parametrize("fill", [None, (None, None)])
+def test_raw_battery_source_none_without_meter_or_counter(fill) -> None:
+    row = history_entry(_trace(), counter_fill=fill)
+    assert row["raw_battery_source"] is None
+    assert [row[k] for k in _COUNTER_KEYS] == [None, None]

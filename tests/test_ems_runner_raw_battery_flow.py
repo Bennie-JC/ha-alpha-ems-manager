@@ -581,3 +581,27 @@ def test_backfill_never_replaces_a_booked_record() -> None:
         runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=minutes), UTC)
     assert ev.quarter(T0) == before  # AC-5
     store.feed_quarter.assert_not_called()
+
+
+async def test_row_takes_counter_fill_from_the_allocation_record(hass: Any) -> None:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    record = build_allocation_record(
+        T0, 0.4, 1.0, 0.1, buckets.BucketState(), None, None, None,
+        counter_charge_kwh=0.4, counter_discharge_kwh=0.1,
+        source="counter_delta",
+    )  # fmt: skip
+    store.merge_section(DAY, "battery_allocation", {"quarters": {"10:00": record}})
+    coordinator = SimpleNamespace(evidence_store=store, raw_battery_flow_meter=None)
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(), UTC)
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["raw_battery_source"] == "counter_delta"
+    assert row["counter_battery_charge_kwh"] == 0.4
+    assert row["counter_battery_discharge_kwh"] == 0.1
+    assert row["raw_battery_charge_kwh"] is None
+
+
+async def test_row_without_allocation_record_has_no_source(hass: Any) -> None:
+    row = await _row(hass, None)
+    assert row["raw_battery_source"] is None
+    assert row["counter_battery_charge_kwh"] is None
