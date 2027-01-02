@@ -83,6 +83,12 @@ geleerde basis zit: aandeel = `airco_kwh_per_day_mean` / `mean_kwh_per_day_ev_on
 `share`, `days_valid`, `days_needed` en `min_share` worden getoond. Het bestaande uitlijningsoordeel
 verandert niet.
 
+`load_double_count_check.rejected_detail` toont de laatste 7 afgewezen dagen, nieuwste laatst,
+elk met `day`, `reason` en, bij `no_actual` en `no_plan`, `quarters_planned`, `quarters_actual`
+(`null` bij een oude accumulator), `quarters_overlap`, `needed` en `n_expected`. Een dag met
+`quarters_overlap` onder `needed` laat zien of de plan-kant of de meetkant tekortschiet. De
+tellers, `verdict` en `reason` veranderen niet.
+
 `role_backfill` en `heating_fit_backfill_shadow` (alleen diagnostiek, niets wat het plan leest
 verandert): bij het opstarten worden, op de achtergrond, de airco-/boilerkwartieren die een herstart
 leeg liet in de opgeslagen rolreeksen teruggelezen uit de recorderstatistieken. `role_backfill` toont

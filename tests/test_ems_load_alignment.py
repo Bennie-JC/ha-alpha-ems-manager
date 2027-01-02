@@ -468,7 +468,9 @@ def test_day_without_enough_realised_quarters_records_no_actual() -> None:
     _refresh(coord)
     _teach_day(coord, DAY, skip=range(9))
     _close(coord, DAY)
-    assert _rejections(coord) == [{"day": DAY.isoformat(), "reason": "no_actual"}]
+    (item,) = _rejections(coord)
+    assert (item["day"], item["reason"]) == (DAY.isoformat(), "no_actual")
+    assert item["quarters_overlap"] == 87
     assert learned_mod.restore_load_alignment(coord)["rejected_days"] == _rejections(
         coord
     )
@@ -478,7 +480,11 @@ def test_day_without_lp_quarters_records_no_plan() -> None:
     coord = _prepared(True)  # no refresh: nothing in the alignment buffer
     _teach_day(coord, DAY)
     _close(coord, DAY)
-    assert _rejections(coord) == [{"day": DAY.isoformat(), "reason": "no_plan"}]
+    (item,) = _rejections(coord)
+    assert (item["day"], item["reason"]) == (DAY.isoformat(), "no_plan")
+    assert item["quarters_planned"] == 0
+    assert item["quarters_overlap"] == 0
+    assert item["n_expected"] == 96
 
 
 def _zero_actual_state(coord, skipped: bool):
@@ -691,6 +697,52 @@ def _gap_day(on: bool, quarters: int = 96, day: date = DAY):
 def _reasons(coord):
     state = learned_mod.restore_load_alignment(coord)
     return [r["reason"] for r in state[learned_mod.REJECTED_DAYS_KEY]]
+
+
+def test_rejected_day_records_overlap_and_threshold() -> None:
+    coord = _gap_day(True, 71)
+    item = learned_mod.load_alignment_rejections(coord)[-1]
+    assert item["reason"] == "no_actual"
+    assert item["quarters_planned"] == 96
+    assert item["quarters_actual"] == 71
+    assert item["quarters_overlap"] == 71
+    assert item["needed"] == 72
+    assert item["n_expected"] == 96
+
+
+def test_restore_keeps_old_items_and_drops_junk_detail() -> None:
+    store = _Store()
+    store.set_section(
+        learned_mod.ALIGNMENT_KEY,
+        {
+            "basis": "total",
+            "acc": None,
+            "buffer": {},
+            "rows": [],
+            learned_mod.REJECTED_DAYS_KEY: [
+                {"day": "2027-01-01", "reason": "no_plan"},
+                {
+                    "day": "2027-01-02",
+                    "reason": "no_actual",
+                    "quarters_overlap": "71",
+                    "needed": True,
+                    "n_expected": 96,
+                    "quarters_actual": None,
+                    "other": 1,
+                },
+            ],
+        },
+    )
+    coord = _prepared(True)
+    coord.runtime_store = store
+    old, new = learned_mod.restore_load_alignment(coord)[learned_mod.REJECTED_DAYS_KEY]
+    assert old == {"day": "2027-01-01", "reason": "no_plan"}
+    assert new == {
+        "day": "2027-01-02",
+        "reason": "no_actual",
+        "n_expected": 96,
+        "quarters_actual": None,
+    }
 
 
 def test_80_quarter_day_is_rejected_with_the_option_off() -> None:
