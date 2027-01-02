@@ -240,6 +240,7 @@ from .const import (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
+    CONF_ESTIMATED_PRICE_CAP,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
@@ -396,6 +397,7 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    DEFAULT_ESTIMATED_PRICE_CAP,
     DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
@@ -2806,6 +2808,8 @@ class SourceConfig:
     terminal_outlook_net_load: bool = False
     #: Day-type shadow for the terminal outlook (default off; nothing reads it yet).
     terminal_daytype_shadow: bool = False
+    #: Cap on estimated prices (default off; nothing reads it yet).
+    estimated_price_cap: bool = False
     #: Tolerate role gaps (default off): fills up to 4 missing airco or boiler role
     #: quarters per day for the heating-fit base load and lowers the double-count
     #: coverage minimum (``TOLERANT_ALIGNMENT_MIN_COVERAGE_QUARTERS``).
@@ -3165,6 +3169,9 @@ class SourceConfig:
             ),
             terminal_daytype_shadow=bool(
                 value(CONF_TERMINAL_DAYTYPE_SHADOW, DEFAULT_TERMINAL_DAYTYPE_SHADOW)
+            ),
+            estimated_price_cap=bool(
+                value(CONF_ESTIMATED_PRICE_CAP, DEFAULT_ESTIMATED_PRICE_CAP)
             ),
             tolerate_role_gaps=bool(
                 value(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)

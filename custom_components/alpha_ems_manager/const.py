@@ -6822,6 +6822,10 @@ CONF_TERMINAL_OUTLOOK_NET_LOAD: Final = "terminal_outlook_net_load"
 DEFAULT_TERMINAL_OUTLOOK_NET_LOAD: Final = False
 CONF_TERMINAL_DAYTYPE_SHADOW: Final = "terminal_daytype_shadow"
 DEFAULT_TERMINAL_DAYTYPE_SHADOW: Final = False
+#: Cap on ESTIMATED prices (F-728 N1). Off by default; plumbing only,
+#: nothing reads it yet.
+CONF_ESTIMATED_PRICE_CAP: Final = "estimated_price_cap"
+DEFAULT_ESTIMATED_PRICE_CAP: Final = False
 CONF_TOLERATE_ROLE_GAPS: Final = "tolerate_role_gaps"
 DEFAULT_TOLERATE_ROLE_GAPS: Final = False
 CONF_FINANCIAL_HOLD_HYSTERESIS: Final = "financial_hold_hysteresis"
