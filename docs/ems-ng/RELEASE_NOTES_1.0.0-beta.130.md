@@ -1,6 +1,6 @@
 # Release notes 1.0.0-beta.130
 
-Emergency line beta.130 on top of beta.129. The notes cover one fix for Easee EV charging.
+Emergency line beta.130 on top of beta.129. The notes cover one emergency fix for Easee EV charging, a fix for the since-start figures and two dashboard changes.
 
 1.0.0-beta.130 is published as a full release (not a pre-release), the same as the release gate card says. HACS offers it as the latest version.
 
@@ -9,6 +9,15 @@ No new inverter register is written and no cutoff or threshold is changed. The 1
 ## EV charging
 
 - Emergency EV fix (#5735): an Easee charger without any limit read-back entity no longer blocks live writes. The new option `ev_write_without_readback` (default off) lets a live write through when the service call succeeded, without verifying it. Leave it off if your charger has a read-back entity.
+
+## Financial figures
+
+- The since-start six figures sum the 2026 and 2027 regimes instead of showing one regime only (#5740).
+
+## Dashboard
+
+- The month and year comparison table no longer overflows: the text bar is gone and each amount stays on one line (#5741).
+- The dashboard end-to-end screenshots of the financial view are taken at 390 and 1440 px (#5742).
 
 ## Release gates 7-11
 
