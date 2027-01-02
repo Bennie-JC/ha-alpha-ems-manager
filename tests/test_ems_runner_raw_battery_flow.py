@@ -453,3 +453,201 @@ def test_candidate_a_unknown_flow_quarter_is_a_gap_only_with_none_fields() -> No
         )
     )
     assert day.register_kwh() < day.counter_kwh  # energy lost, with a reason
+
+
+# --- counter_pending backfill (#5704) ----------------------------------------
+
+
+class _BackfillEvidence:
+    """In-memory evidence store with the two methods the record path uses."""
+
+    def __init__(self) -> None:
+        self.days: dict[str, dict] = {}
+
+    def get_day(self, day):
+        rec = self.days.get(day)
+        return None if rec is None else dict(rec)
+
+    def merge_section(self, day, section, payload):
+        self.days.setdefault(day, {})[section] = payload
+        return True
+
+    def quarter(self, start: datetime) -> dict | None:
+        section = self.days.get(DAY, {}).get("battery_allocation") or {}
+        return (section.get("quarters") or {}).get(start.strftime("%H:%M"))
+
+
+def _backfill_setup(*, booked: bool = False):
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        SENSOR_BATTERY_TOTAL_CHARGE,
+        SENSOR_BATTERY_TOTAL_DISCHARGE,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.counter_samples import (
+        CounterSamples,
+    )
+
+    evidence = _BackfillEvidence()
+    store = SimpleNamespace(buckets=buckets.BucketState(), feed_quarter=MagicMock())
+    coordinator = SimpleNamespace(
+        evidence_store=evidence,
+        purchase_value_store=store,
+        counter_samples=CounterSamples(),
+    )
+    runner = ShadowRunner()
+    if booked:
+        rec = build_allocation_record(
+            T0, 0.4, 1.0, 0.2, buckets.BucketState(), 0.0, None, None
+        )
+    else:
+        rec = build_allocation_record(
+            T0, None, None, None, buckets.BucketState(), None, None, None
+        )
+        rec["reason"] = "counter_pending"
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        merge_allocation_quarter,
+    )
+
+    evidence.merge_section(
+        DAY, "battery_allocation", merge_allocation_quarter(None, "10:00", rec)
+    )
+
+    def add(end_minutes: int) -> None:
+        for name, total in (
+            (SENSOR_BATTERY_TOTAL_CHARGE, 0.5),
+            (SENSOR_BATTERY_TOTAL_DISCHARGE, 0.25),
+        ):
+            # Linear counters: 0 at the quarter start, ``total`` at minute 15.
+            coordinator.counter_samples.add(name, T0, 0.0)
+            coordinator.counter_samples.add(
+                name, T0 + timedelta(minutes=end_minutes), total * end_minutes / 15
+            )
+
+    return runner, coordinator, evidence, store, add
+
+
+def test_backfill_completes_pending_quarter_once_samples_reach_its_end() -> None:
+    runner, coord, ev, store, add = _backfill_setup()
+    add(10)  # samples stop short of the quarter end
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=30), UTC)
+    assert ev.quarter(T0)["reason"] == "counter_pending"  # AC-2: unchanged
+    before = dict(ev.quarter(T0))
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=35), UTC)
+    assert ev.quarter(T0) == before  # same quarter pass: no second run
+    add(15)
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=45), UTC)
+    rec = ev.quarter(T0)  # AC-1
+    assert rec["source"] == "counter_delta"
+    assert "counter_pending" not in (rec["reason"] or "")
+    assert rec["counter_battery_charge_kwh"] == pytest.approx(0.5)
+    assert rec["counter_battery_discharge_kwh"] == pytest.approx(0.25)
+    snapshot = dict(rec)
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=60), UTC)
+    assert ev.quarter(T0) == snapshot  # idempotent
+    store.feed_quarter.assert_not_called()  # AC-5
+
+
+def test_backfill_gives_counter_unavailable_after_the_window() -> None:
+    runner, coord, ev, store, add = _backfill_setup()
+    add(10)
+    # age 4 (still inside the window): stays pending
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=60), UTC)
+    assert ev.quarter(T0)["reason"] == "counter_pending"
+    # age 5: past the window
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=75), UTC)
+    rec = ev.quarter(T0)  # AC-3
+    assert rec["reason"] == "counter_unavailable"
+    assert rec["charge_dc_kwh"] is None
+    store.feed_quarter.assert_not_called()
+
+
+def test_backfill_survives_a_restart_with_the_same_evidence_store() -> None:
+    runner, coord, ev, _store, add = _backfill_setup()
+    add(10)  # the counter lags: samples stop short of the quarter end
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=30), UTC)
+    assert ev.quarter(T0)["reason"] == "counter_pending"
+    add(15)
+    fresh = ShadowRunner()  # AC-4: no in-memory state, same evidence
+    fresh._backfill_counter_quarters(coord, T0 + timedelta(minutes=45), UTC)
+    assert ev.quarter(T0)["source"] == "counter_delta"
+    assert "counter_pending" not in (ev.quarter(T0)["reason"] or "")
+
+
+def test_backfill_never_replaces_a_booked_record() -> None:
+    runner, coord, ev, store, add = _backfill_setup(booked=True)
+    add(15)
+    before = dict(ev.quarter(T0))
+    assert before["source"] == "meter"
+    for minutes in (30, 45, 120):
+        runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=minutes), UTC)
+    assert ev.quarter(T0) == before  # AC-5
+    store.feed_quarter.assert_not_called()
+
+
+async def test_row_takes_counter_fill_from_the_allocation_record(hass: Any) -> None:
+    store = EmsEvidenceStore(hass, "e", now=lambda: T0)
+    await store.async_load()
+    record = build_allocation_record(
+        T0, 0.4, 1.0, 0.1, buckets.BucketState(), None, None, None,
+        counter_charge_kwh=0.4, counter_discharge_kwh=0.1,
+        source="counter_delta",
+    )  # fmt: skip
+    store.merge_section(DAY, "battery_allocation", {"quarters": {"10:00": record}})
+    coordinator = SimpleNamespace(evidence_store=store, raw_battery_flow_meter=None)
+    ShadowRunner()._record_closed_quarter(coordinator, _trace(), UTC)
+    row = store.get_day(DAY)["quarter_history"]["quarters"]["10:00"]
+    assert row["raw_battery_source"] == "counter_delta"
+    assert row["counter_battery_charge_kwh"] == 0.4
+    assert row["counter_battery_discharge_kwh"] == 0.1
+    assert row["raw_battery_charge_kwh"] is None
+
+
+async def test_row_without_allocation_record_has_no_source(hass: Any) -> None:
+    row = await _row(hass, None)
+    assert row["raw_battery_source"] is None
+    assert row["counter_battery_charge_kwh"] is None
+
+
+# --- idle_noise (#5707) ------------------------------------------------------
+
+
+def _quiet_day(charge: float, discharge: float) -> _GapDay:
+    day = _GapDay(charged=set())
+    day.runner._pv_first_quarter = _G0
+    for index in range(3):
+        day.feed_meter(index)
+    real = day.meter.closed_quarter(_G0 + _STEP)
+    assert real is not None
+    quiet = replace(real, charge_kwh=charge, discharge_kwh=discharge, coverage=1.0)
+    day.meter.closed_quarter = lambda start: quiet if start == _G0 + _STEP else None
+    day.refresh(2)  # no export accrual ran: the export of quarter 1 is unknown
+    return day
+
+
+def test_quiet_quarter_through_the_runner_is_idle_noise() -> None:
+    """Runner path: a metered quiet quarter without an export accrual.
+
+    Before the fix this ended as ``unknown_export`` (allocation path in
+    ``build_allocation_record``, fed by ``_record_battery_allocation``).
+    """
+    entry = _quiet_day(0.01, 0.02).entries()[_key(1)]
+    assert entry["charge_dc_kwh"] == 0.01
+    assert entry["discharge_dc_kwh"] == 0.02
+    assert entry["export_kwh"] == 0.0
+    assert "idle_noise" in entry["reason"].split(",")
+    assert "unknown_export" not in entry["reason"].split(",")
+
+
+def test_quarter_above_the_threshold_keeps_unknown_export() -> None:
+    entry = _quiet_day(0.02, 0.0201).entries()[_key(1)]
+    assert "unknown_export" in entry["reason"].split(",")
+    assert "idle_noise" not in entry["reason"].split(",")
+
+
+def test_quarter_without_any_measurement_is_still_unknown_flow() -> None:
+    day = _GapDay(charged=set())
+    day.runner._pv_first_quarter = _G0
+    day.feed_meter(0)
+    day.refresh(2)
+    entry = day.entries()[_key(1)]
+    assert entry["reason"] == "unknown_flow"
+    assert entry["charge_dc_kwh"] is None

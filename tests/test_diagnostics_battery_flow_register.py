@@ -217,6 +217,12 @@ def test_fields_are_documented() -> None:  # AC-8
             "energy_gap_unreferenced_kwh",
             "energy_coverage_ratio",
             "energy_reference_quarters_unknown",
+            "discharge_energy_reference_kwh",
+            "discharge_energy_gap_kwh",
+            "discharge_energy_coverage_ratio",
+            "discharge_energy_gap_quarters",
+            "charge_quarters_recorded",
+            "discharge_quarters_recorded",
         ):
             assert f"`{name}`" in text, (doc, name)
 
@@ -231,6 +237,10 @@ def test_days_fields_are_documented_in_en_and_nl() -> None:  # AC-8
             "date",
             "loss_quarters_recorded",
             "loss_coverage_ratio",
+            "discharge_kwh",
+            "battery_to_grid_kwh",
+            "battery_to_house_kwh",
+            "discharge_quarters_recorded",
         ):
             assert f"`{name}`" in text, (doc, name)
 
@@ -423,6 +433,10 @@ def test_days_one_row_per_day_with_gap_oldest_first() -> None:  # AC-1, AC-2
         "date",
         "grid_charge_kwh",
         "pv_charge_kwh",
+        "discharge_kwh",
+        "battery_to_grid_kwh",
+        "battery_to_house_kwh",
+        "discharge_quarters_recorded",
         "quarters_recorded",
         "quarters_expected",
         "coverage_ratio",
@@ -450,6 +464,89 @@ def test_days_loss_coverage_per_day() -> None:  # AC-1
     row = _block(data)["days"][0]
     assert row["loss_quarters_recorded"] == 1
     assert row["loss_coverage_ratio"] == round(1 / row["quarters_expected"], 4)
+
+
+def test_day_discharge_sums_three_quarters_and_splits_grid_and_house() -> None:
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(to_grid=0.5, to_house=1.0),
+            "10:15": _entry(to_grid=0.25, to_house=None),
+            "10:30": _entry(to_grid=None, to_house=2.0),
+            "10:45": _entry(to_grid=None, to_house=None),
+        }
+    }
+    block = _block(data)
+    row = block["days"][0]
+    assert row["discharge_kwh"] == 3.75
+    assert row["battery_to_grid_kwh"] == 0.75
+    assert row["battery_to_house_kwh"] == 3.0
+    assert (
+        row["discharge_kwh"]
+        == row["battery_to_grid_kwh"] + (row["battery_to_house_kwh"])
+    )
+    assert row["discharge_quarters_recorded"] == 3
+    total = block["battery_to_grid_kwh"] + block["battery_to_house_kwh"]
+    assert sum(r["discharge_kwh"] for r in block["days"]) == pytest.approx(total)
+
+
+def test_day_without_known_discharge_gives_none_not_zero() -> None:
+    data = {"2027-03-12": {"10:00": _entry(to_grid=None, to_house=None)}}
+    row = _block(data)["days"][0]
+    assert row["discharge_kwh"] is None
+    assert row["battery_to_grid_kwh"] is None
+    assert row["battery_to_house_kwh"] is None
+    assert row["discharge_quarters_recorded"] == 0
+    assert row["grid_charge_kwh"] == 1.0
+
+
+def test_day_discharge_only_grid_side_known() -> None:
+    data = {"2027-03-12": {"10:00": _entry(to_grid=0.5, to_house=None)}}
+    row = _block(data)["days"][0]
+    assert row["discharge_kwh"] == 0.5 and row["battery_to_house_kwh"] is None
+
+
+def test_discharge_splits_at_local_midnight_in_january() -> None:
+    now = datetime(2027, 1, 16, 12, 7, tzinfo=TZ)
+    data = {
+        "2027-01-14": {"23:45": _entry(to_grid=1.0, to_house=1.0)},
+        "2027-01-15": {"00:00": _entry(to_grid=2.0, to_house=3.0)},
+    }
+    days = _days(_block(data, now=now))
+    assert days["2027-01-14"]["discharge_kwh"] == 2.0
+    assert days["2027-01-15"]["discharge_kwh"] == 5.0
+
+
+def test_discharge_on_the_dst_spring_day_stays_on_local_days() -> None:
+    now = datetime(2027, 3, 29, 12, 7, tzinfo=TZ)
+    data = {
+        "2027-03-27": {"23:45": _entry(to_grid=1.0, to_house=0.0)},
+        "2027-03-28": {
+            "00:00": _entry(to_grid=0.5, to_house=0.5),
+            "01:45": _entry(to_grid=0.25, to_house=0.25),
+            "03:00": _entry(to_grid=0.125, to_house=0.125),
+            "23:45": _entry(to_grid=2.0, to_house=0.0),
+        },
+        "2027-03-29": {"00:00": _entry(to_grid=4.0, to_house=0.0)},
+    }
+    block = _block(data, now=now)
+    days = _days(block)
+    assert days["2027-03-27"]["discharge_kwh"] == 1.0
+    assert days["2027-03-28"]["discharge_kwh"] == 3.75
+    assert days["2027-03-28"]["discharge_quarters_recorded"] == 4
+    assert days["2027-03-28"]["quarters_expected"] == 92
+    assert days["2027-03-29"]["discharge_kwh"] == 4.0
+
+
+def test_truncated_days_keep_only_newest_discharge_rows() -> None:
+    data = {}
+    for i in range(40):
+        day = datetime(2027, 1, 1) + timedelta(days=i)
+        data[day.date().isoformat()] = {"10:00": _entry(to_grid=1.0, to_house=1.0)}
+    block = _block(data)
+    assert block["days_truncated"] is True
+    assert len(block["days"]) == 31
+    assert all(r["discharge_kwh"] == 2.0 for r in block["days"])
+    assert block["days"][0]["date"] == "2027-01-10"
 
 
 def test_days_truncated_to_latest_31() -> None:  # AC-3
@@ -766,3 +863,120 @@ def test_night_plan_equal_with_the_gap_explanation_computed() -> None:  # AC-7
     after = build_and_solve(_night_problem(0.05))
     for name in ("charge_ac_kwh", "discharge_ac_kwh", "soc_kwh"):
         assert np.array_equal(getattr(before, name), getattr(after, name)), name
+
+
+def _dhist(charge, discharge):
+    return {
+        "raw_battery_charge_kwh": charge,
+        "raw_battery_discharge_kwh": discharge,
+    }
+
+
+def test_known_charge_unknown_discharge_lowers_only_discharge_ratio() -> None:
+    # AC-1, AC-4, AC-5
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(1.0, 0.5, 0.25, 0.75),
+            "10:15": _entry(1.0, 0.5, None, None),
+        }
+    }
+    history = {"2027-03-12": {"10:00": _dhist(1.5, 1.0), "10:15": _dhist(1.5, 1.0)}}
+    block = _block(data, history=history)
+    assert block["discharge_energy_reference_kwh"] == pytest.approx(2.0)
+    assert block["discharge_energy_gap_kwh"] == pytest.approx(1.0)
+    assert block["discharge_energy_coverage_ratio"] == pytest.approx(0.5)
+    assert block["energy_coverage_ratio"] == pytest.approx(1.0)
+    assert block["quarters_recorded"] == 2
+    assert block["coverage_ratio"] == round(2 / 8, 4)
+    assert block["charge_quarters_recorded"] == 2
+    assert block["discharge_quarters_recorded"] == 1
+    rows = block["discharge_energy_gap_quarters"]
+    assert [r["quarter_start"][11:16] for r in rows] == ["09:15"]
+    assert rows[0]["gap_kwh"] == pytest.approx(1.0)
+    assert block["energy_gap_quarters"] == []
+
+
+def test_discharge_reference_falls_back_to_the_record_counter() -> None:  # AC-2
+    data = {
+        "2027-03-12": {
+            "10:00": {
+                **_entry(1.0, 0.5, 0.25, 0.5),
+                "counter_battery_discharge_kwh": 1.5,
+            },
+            # raw wins over the counter
+            "10:15": {
+                **_entry(1.0, 0.5, 0.5, 0.5),
+                "counter_battery_discharge_kwh": 9.0,
+            },
+        }
+    }
+    history = {"2027-03-12": {"10:15": _dhist(None, 1.0)}}
+    block = _block(data, history=history)
+    assert block["discharge_energy_reference_kwh"] == pytest.approx(2.5)
+    assert block["discharge_energy_coverage_ratio"] == pytest.approx(1.75 / 2.5)
+    assert block["discharge_energy_reference_quarters_unknown"] == 6
+
+
+def test_discharge_figures_are_none_without_reference() -> None:  # AC-3
+    block = _block({"2027-03-12": {"10:00": _entry()}})
+    for name in (
+        "discharge_energy_reference_kwh",
+        "discharge_energy_gap_kwh",
+        "discharge_energy_coverage_ratio",
+    ):
+        assert block[name] is None
+    assert block["field_reasons"]["discharge_energy_coverage_ratio"] == "no_reference"
+    assert block["discharge_quarters_recorded"] == 1
+
+
+def test_discharge_only_gap_leaves_charge_ratio_below_one() -> None:  # AC-1, AC-6
+    data = {"2027-03-12": {"10:00": _entry(None, None, 1.0, 0.0)}}
+    history = {"2027-03-12": {"10:00": _dhist(2.0, 1.0)}}
+    block = _block(data, history=history)
+    assert block["charge_quarters_recorded"] == 0
+    assert block["discharge_quarters_recorded"] == 1
+    assert block["energy_coverage_ratio"] == pytest.approx(0.0)
+    assert block["discharge_energy_coverage_ratio"] == pytest.approx(1.0)
+    assert block["discharge_energy_gap_quarters"] == []
+    assert block["energy_gap_quarters"][0]["gap_kwh"] == pytest.approx(2.0)
+
+
+def test_discharge_gap_identity_and_unreferenced() -> None:  # AC-6
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(1.0, 0.5, 0.5, 0.0),
+            "10:15": _entry(1.0, 0.5, 0.25, 0.0),  # no reference: unreferenced
+        }
+    }
+    history = {"2027-03-12": {"10:00": _dhist(1.5, 2.0)}}
+    block = _block(data, history=history)
+    gap = block["discharge_energy_gap_kwh"]
+    listed = sum(r["gap_kwh"] for r in block["discharge_energy_gap_quarters"])
+    assert gap == pytest.approx(1.25)  # reference 2.0 - registered 0.75
+    assert listed == pytest.approx(1.5)
+    assert block["discharge_energy_gap_unreferenced_kwh"] == pytest.approx(-0.25)
+    assert (
+        listed
+        + block["discharge_energy_gap_other_kwh"]
+        - block["discharge_energy_overbooked_kwh"]
+        + block["discharge_energy_gap_unreferenced_kwh"]
+    ) == pytest.approx(gap)
+
+
+def test_idle_noise_entry_is_not_counted_as_reason_missing() -> None:  # AC-5
+    base = {
+        "schema": "battery_flow_allocation_v1",
+        "grid_charge_kwh": 0.01,
+        "pv_charge_kwh": 0.0,
+        "battery_to_grid_kwh": 0.0,
+        "battery_to_house_kwh": 0.01,
+    }
+    data = {
+        "2027-03-12": {
+            "10:00": {**base, "loss_dc_kwh": None, "reason": "idle_noise"},
+            "10:15": {**base, "loss_dc_kwh": 0.0, "reason": None},
+        }
+    }
+    block = _block(data)
+    assert block["loss_unrecorded_reasons"]["idle_noise"] == 1
+    assert "reason_missing" not in block["loss_unrecorded_reasons"]

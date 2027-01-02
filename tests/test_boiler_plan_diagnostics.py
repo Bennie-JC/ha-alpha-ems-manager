@@ -113,6 +113,34 @@ def test_boiler_in_plan_with_no_row_is_zero_rows_with_none_numbers() -> None:
     assert block["reason"] == "zero_rows"
     assert block["solver_status"] == "ok"
     assert all(block[k] is None for k in NUMERIC)
+    comfort = block["comfort"]
+    assert comfort["comfort_penalty_eur_per_c"] == pytest.approx(1.0)
+    assert comfort["t_comfort_c"] is None  # default boiler has no comfort target
+    assert comfort["slack_per_quarter"] is None
+    json.dumps(block)
+
+
+def test_zero_rows_comfort_reports_stored_summary_values() -> None:
+    coord = _coord(SIGNAL, boiler=[0.0] * 96)
+    _solve(coord)
+    stored = coord.ems_shadow.last_boiler_plan_summary()
+    stored.update(comfort_penalty_eur_per_c=1.0, t_comfort_c=55.0)
+    coord.ems_shadow.last_boiler_plan_summary = lambda: stored
+    comfort = _boiler_plan_report(coord)["comfort"]
+    assert comfort == {
+        "comfort_penalty_eur_per_c": 1.0,
+        "t_comfort_c": 55.0,
+        "slack_per_quarter": None,
+    }
+
+
+def test_comfort_is_none_outside_zero_rows() -> None:
+    coord = _coord(SIGNAL, boiler=[0.0, 2.0] + [0.0] * 94)
+    _solve(coord)
+    block = _boiler_plan_report(coord)
+    assert block["plan_reason"] == "planned"
+    assert block["comfort"] is None
+    assert _boiler_plan_report(_coord(SIGNAL))["comfort"] is None
 
 
 def test_boiler_missing_from_plan_is_boiler_not_modelled() -> None:
@@ -264,6 +292,9 @@ def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
         "reason": None,
         "components": None,
         "kwh_by_kind": None,
+        "ratio": 0.67,
+        "dominant_component": None,
+        "draw_basis": None,
     }
     for day, reason in ((d2, "no_coverage"), (d3, "not_settled")):
         assert day["reason"] == reason
@@ -277,6 +308,69 @@ def test_settlement_7d_days_lists_every_window_day_with_reason() -> None:
         "no_coverage"
     )
     assert block["planned_kwh_avg"] == pytest.approx(2.0)
+
+
+def _runner_with(coord, kept: dict):
+    coord.ems_shadow.boiler_decomposition_for_day = lambda d: kept.get(d)
+
+
+def test_settlement_7d_ratio_dominant_component_and_mean_not_pooled() -> None:
+    rows = {
+        "2026-12-01": {"boiler_settlement": _settlement(5.0, 2.0)},
+        "2026-12-02": {"boiler_settlement": _settlement(3.0, 3.0)},
+        "2026-12-03": {"boiler_settlement": _settlement(4.0, 0.0)},
+        "2026-12-04": {},
+    }
+    basis = {
+        "basis": "learned",
+        "basis_days": 5,
+        "confident": True,
+        "conversion": 0.9,
+        "extra": 1,
+    }
+    kept = {
+        "2026-12-01": {
+            "draw_kwh_el": 1.0,
+            "losses_kwh_el": 0.5,
+            "heat_up_kwh_el": 3.0,
+            "legionella_extra_kwh_el": 0.2,
+            "draw_basis": basis,
+        },
+        "2026-12-02": {"draw_kwh_el": 2.0, "losses_kwh_el": 1.0},
+    }
+    coord = _with_store(_coord(SIGNAL), rows)
+    _runner_with(coord, kept)
+    block = _boiler_plan_report(coord)["settlement_7d"]
+    d1, d2, d3, d4 = block["days"]
+    assert [d["ratio"] for d in (d1, d2, d3, d4)] == [2.5, 1.0, None, None]
+    assert block["ratio_mean"] == 1.75  # pooled would be 1.6
+    assert d1["dominant_component"] == "heat_up"
+    assert d1["draw_basis"] == {
+        "basis": "learned",
+        "basis_days": 5,
+        "confident": True,
+        "conversion": 0.9,
+    }
+    assert d2["dominant_component"] == "draw" and d2["draw_basis"] is None
+    assert d3["dominant_component"] is None and d3["draw_basis"] is None
+
+
+def test_settlement_7d_ratio_none_without_usable_day_and_runner_error() -> None:
+    rows = {
+        "2026-12-01": {"boiler_settlement": _settlement(2.0, 0.0)},
+        "2026-12-02": {},
+    }
+    coord = _with_store(_coord(SIGNAL), rows)
+
+    def boom(_d):
+        raise RuntimeError("x")
+
+    coord.ems_shadow.boiler_decomposition_for_day = boom
+    block = _boiler_plan_report(coord)["settlement_7d"]
+    assert block["ratio_mean"] is None
+    assert all(d["ratio"] is None for d in block["days"])
+    assert all(d["dominant_component"] is None for d in block["days"])
+    assert _boiler_plan_report(_coord(SIGNAL))["settlement_7d"]["ratio_mean"] is None
 
 
 def test_settlement_7d_days_bounded_and_empty_without_store_or_on_error() -> None:

@@ -65,6 +65,14 @@ def _rec(**kw):
     return build_allocation_record(**args)
 
 
+def _idle(**kw):
+    from custom_components.alpha_ems_manager.const import (
+        BATTERY_IDLE_QUARTER_NOISE_KWH,
+    )
+
+    return _rec(idle_noise_kwh=BATTERY_IDLE_QUARTER_NOISE_KWH, **kw)
+
+
 def test_all_fields_present():
     r = _rec()
     for k in FIELDS:
@@ -320,6 +328,93 @@ def test_record_figures_are_unchanged_for_fixed_inputs():  # AC-6
         "soc_end_kwh": 3.0,
         "loss_dc_kwh": 0.0,
         "soc_source": "boundary",
+        "source": "meter",
+        "counter_battery_charge_kwh": None,
+        "counter_battery_discharge_kwh": None,
         "regime": "netting",
         "reason": None,
     }
+
+
+def test_counter_fields_and_reason_constants():  # AC-7
+    from custom_components.alpha_ems_manager.ems.insight import (
+        battery_flow_allocation as bfa,
+    )
+
+    assert bfa.REASON_COUNTER_UNAVAILABLE == "counter_unavailable"
+    assert bfa.REASON_COUNTER_PENDING == "counter_pending"
+    rec = _rec(
+        counter_charge_kwh=0.5,
+        counter_discharge_kwh=0.25,
+        source=bfa.SOURCE_COUNTER_DELTA,
+    )
+    assert rec["source"] == "counter_delta"
+    assert rec["counter_battery_charge_kwh"] == 0.5
+    assert rec["counter_battery_discharge_kwh"] == 0.25
+    assert _rec()["source"] == "meter"
+
+
+# --- idle_noise (#5707) ------------------------------------------------------
+
+
+def test_idle_quarter_without_export_was_unknown_export():  # AC-1
+    """Reproduction: the allocation path (``build_allocation_record``).
+
+    The runner only has an export figure when the grid-export accrual sampled
+    the quarter. A quiet quarter with sparse updates has none, so the record
+    used to end as ``unknown_export`` with ``export_kwh`` None although the
+    measured flow was 0.01-0.02 kWh.
+    """
+    r = _idle(charge_dc_kwh=0.01, discharge_dc_kwh=0.01, export_kwh=None)
+    assert "unknown_export" not in r["reason"].split(",")  # before the fix it was there
+
+
+def test_idle_noise_keeps_measured_kwh_and_export_zero():  # AC-2
+    r = _idle(charge_dc_kwh=0.01, discharge_dc_kwh=0.02, export_kwh=None)
+    assert r["charge_dc_kwh"] == 0.01
+    assert r["discharge_dc_kwh"] == 0.02
+    assert r["export_kwh"] == 0.0
+    assert r["battery_to_grid_kwh"] == 0.0
+    assert r["battery_to_house_kwh"] == 0.02
+    assert "idle_noise" in r["reason"].split(",")
+    assert "unknown_export" not in r["reason"].split(",")
+
+
+def test_idle_noise_threshold_constant_is_pinned():  # AC-6
+    from custom_components.alpha_ems_manager.const import (
+        BATTERY_IDLE_QUARTER_NOISE_KWH,
+    )
+
+    assert BATTERY_IDLE_QUARTER_NOISE_KWH == 0.03
+
+
+@pytest.mark.parametrize(
+    ("charge", "discharge", "idle"),
+    [
+        (0.0299, 0.0, True),
+        (0.015, 0.015, True),  # exactly the threshold
+        (0.0, 0.03, True),
+        (0.02, 0.0101, False),  # just above
+        (0.04, 0.0, False),
+    ],
+)
+def test_idle_noise_threshold_edges(charge, discharge, idle):  # AC-3
+    r = _idle(charge_dc_kwh=charge, discharge_dc_kwh=discharge, export_kwh=None)
+    assert ("idle_noise" in r["reason"]) is idle
+    assert ("unknown_export" in r["reason"].split(",")) is not idle
+    if not idle:
+        assert r["export_kwh"] is None
+
+
+def test_known_export_is_never_replaced_by_idle_noise():
+    r = _idle(charge_dc_kwh=0.01, discharge_dc_kwh=0.01, export_kwh=0.005)
+    assert r["export_kwh"] == 0.005
+    assert "idle_noise" not in (r["reason"] or "")
+
+
+@pytest.mark.parametrize("kw", [{"charge_dc_kwh": None}, {"discharge_dc_kwh": None}])
+def test_idle_noise_needs_both_measurements(kw):  # AC-4
+    r = _idle(
+        export_kwh=None, **{"charge_dc_kwh": 0.01, "discharge_dc_kwh": 0.01, **kw}
+    )
+    assert "idle_noise" not in r["reason"]

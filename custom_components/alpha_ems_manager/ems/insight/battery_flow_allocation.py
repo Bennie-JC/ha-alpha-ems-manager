@@ -53,6 +53,16 @@ REASON_UNKNOWN_FLOW = "unknown_flow"
 REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
 REASON_SOC_UNVERIFIED = "soc_unverified"
 REASON_NOT_FED = "not_fed"
+#: Measured charge plus discharge at or below the idle-noise ceiling
+#: (``BATTERY_IDLE_QUARTER_NOISE_KWH``): export is recorded as 0, not unknown.
+REASON_IDLE_NOISE = "idle_noise"
+#: Counter-delta fill: no usable counter for that direction / the counter
+#: samples do not reach the quarter end yet (a later pass may complete it).
+REASON_COUNTER_UNAVAILABLE = "counter_unavailable"
+REASON_COUNTER_PENDING = "counter_pending"
+#: ``source`` values of a record.
+SOURCE_METER = "meter"
+SOURCE_COUNTER_DELTA = "counter_delta"
 #: Writer guard: a record with unknown loss and no reason gets this code.
 REASON_MISSING = "reason_missing"
 
@@ -137,6 +147,10 @@ def build_allocation_record(
     soc_end_kwh: float | None = None,
     soc_start_source: str | None = None,
     soc_end_source: str | None = None,
+    counter_charge_kwh: float | None = None,
+    counter_discharge_kwh: float | None = None,
+    source: str = SOURCE_METER,
+    idle_noise_kwh: float | None = None,
 ) -> dict:
     """Return the allocation record of one closed quarter (no side effects).
 
@@ -146,6 +160,13 @@ def build_allocation_record(
     and is stored unclamped. Inverter loss is not included. ``soc_source`` is
     ``nearest`` when either boundary SoC is the nearest sample within the bound,
     ``boundary`` when both are boundary samples, ``None`` when a SoC is unknown.
+
+    ``source`` says where the register figures come from (``meter`` or
+    ``counter_delta``); ``counter_charge_kwh`` and ``counter_discharge_kwh`` are
+    the raw counter estimates of the quarter (``None`` when not estimated).
+    ``idle_noise_kwh`` (passed by the caller, this module stays free of const)
+    is the charge-plus-discharge ceiling of an idle quarter: at or below it an
+    unknown export is recorded as 0 with ``idle_noise``; ``None`` disables it.
     """
     reasons: list[str] = []
 
@@ -182,6 +203,17 @@ def build_allocation_record(
     export = None
     if _ok(export_kwh):
         export = _r(export_kwh)
+    elif (
+        idle_noise_kwh is not None
+        and _ok(charge_dc_kwh)
+        and _ok(discharge_dc_kwh)
+        and float(charge_dc_kwh) + float(discharge_dc_kwh) <= idle_noise_kwh + _EPS
+    ):
+        # Noise-level flow: the battery cannot have exported a measurable amount.
+        export = 0.0
+        to_grid = 0.0
+        to_house = discharge
+        reasons.append(REASON_IDLE_NOISE)
     else:
         reasons.append(REASON_UNKNOWN_EXPORT)
 
@@ -239,6 +271,13 @@ def build_allocation_record(
         "soc_end_kwh": soc_end,
         "loss_dc_kwh": loss,
         "soc_source": soc_source,
+        "source": source,
+        "counter_battery_charge_kwh": _r(counter_charge_kwh)
+        if _ok(counter_charge_kwh)
+        else None,
+        "counter_battery_discharge_kwh": _r(counter_discharge_kwh)
+        if _ok(counter_discharge_kwh)
+        else None,
         "regime": _regime(quarter_start),
         "reason": ",".join(dict.fromkeys(reasons)) or None,
     }
