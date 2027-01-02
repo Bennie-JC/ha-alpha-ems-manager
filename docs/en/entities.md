@@ -169,8 +169,11 @@ losses and is not the same as the energy stored in the cells. It is an estimate
 (attribute `label: estimated`). The attribute `coverage_ratio` (0 to 1) says which
 share of today's quarters is recorded, and `quarters_recorded` and
 `quarters_expected` give the counts behind it; a low ratio means the figure
-understates the day. It stays unknown, never 0, while no quarter of today is
-recorded.
+understates the day. While no quarter of today is recorded it stays unknown, never 0,
+with one exception: at the day rollover, when the newest register entry is
+exactly yesterday's (or today's entry has no recorded quarter yet), it reports 0
+until the first quarter of the new day is recorded. A register whose newest entry
+is older, an empty register or an unreadable register stays unknown.
 
 ### Battery PV Charged Today
 
@@ -178,7 +181,7 @@ recorded.
 
 Today's battery charge that came from PV, also measured on the AC side. It is an
 estimate too, with the same attributes (`label: estimated`, `coverage_ratio` from 0
-to 1, `quarters_recorded`, `quarters_expected`) and the same unknown-not-zero rule.
+to 1, `quarters_recorded`, `quarters_expected`) and the same unknown-not-zero rule, including the rollover exception of 0 until the first quarter of the new day.
 
 ### Campaign Starts Today
 
