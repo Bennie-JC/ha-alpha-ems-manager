@@ -53,8 +53,8 @@ REASON_UNKNOWN_FLOW = "unknown_flow"
 REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
 REASON_SOC_UNVERIFIED = "soc_unverified"
 REASON_NOT_FED = "not_fed"
-#: Measured charge plus discharge of the quarter is at or below
-#: ``idle_noise_kwh`` (const ``BATTERY_IDLE_QUARTER_NOISE_KWH``): export is recorded as 0, not unknown.
+#: Measured charge plus discharge at or below the idle-noise ceiling
+#: (``BATTERY_IDLE_QUARTER_NOISE_KWH``): export is recorded as 0, not unknown.
 REASON_IDLE_NOISE = "idle_noise"
 #: Counter-delta fill: no usable counter for that direction / the counter
 #: samples do not reach the quarter end yet (a later pass may complete it).
