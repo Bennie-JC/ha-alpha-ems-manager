@@ -1766,11 +1766,11 @@ def test_a_benefit_equal_to_the_minimum_raises(monkeypatch) -> None:
     assert h.run(START)["financial_target"] == 80.0
 
 
-def test_the_hold_defaults_and_the_daily_cap() -> None:
+def test_the_hold_defaults_and_the_daily_cap(default_budget) -> None:
     assert FINANCIAL_HOLD_MIN_BENEFIT_EUR == 0.02
     assert FINANCIAL_HOLD_MIN_BENEFIT_EUR == FINANCIAL_RELEASE_MIN_BENEFIT_EUR
     assert FINANCIAL_HOLD_MIN_QUARTERS == 2
-    assert FINANCIAL_MAX_WRITES_PER_DAY == 4
+    assert FINANCIAL_MAX_WRITES_PER_DAY == 16
 
 
 @pytest.mark.parametrize(
@@ -2711,3 +2711,18 @@ def test_real_rows_grid_fed_charge_on_equals_off_in_the_diagnostics_keys(
         assert on["financial_protects_charge"] is protects
         assert on["financial_plan_slots"] == off["financial_plan_slots"]
         assert on_out == off_out
+
+
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(request, monkeypatch) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

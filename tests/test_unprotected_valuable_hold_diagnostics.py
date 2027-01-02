@@ -462,3 +462,11 @@ def test_active_entry_with_covering_readback_still_covered() -> None:
         [_uentry(0.5), UNKNOWN], NOW_ISO, None, readback_pct=90.0, soc_pct=50.0
     )
     assert block["reason"] == "readback_covers_hold" and block["active"] is False
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

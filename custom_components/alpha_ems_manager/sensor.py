@@ -50,7 +50,7 @@ import math
 import weakref
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -401,6 +401,7 @@ from .sensor_provider import (
     six_figures_attributes,
     unavailable_reason,
     unconfirmed_components,
+    unrecorded_six_figure_attributes,
 )
 from .steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
@@ -1955,18 +1956,49 @@ def _battery_flow_register_block(coordinator: Any) -> dict[str, Any]:
 
 
 def _charge_split_today(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
-    """Today's register day entry run through ``split_day``, or ``None``."""
+    """Today's register day entry run through ``split_day``, or ``None``.
+
+    Rollover exception to the "never zero" rule (yesterday-only): when the block
+    was read, holds no entry for today and its newest entry is exactly
+    yesterday's, or today's entry has no recorded quarter yet, the figure is a
+    true 0 kWh until the first quarter of the day lands. An older newest entry
+    (a stalled writer), an unparseable date, a failing block or an empty
+    register stay ``None`` so a broken writer is not hidden behind a 0.
+    """
     try:
         days = _battery_flow_register_block(coordinator).get("days")
     except Exception:  # a sensor value must never raise
         return None
     if not isinstance(days, list) or not days:
         return None
-    today = dt_util.now().date().isoformat()
+    now_date = dt_util.now().date()
+    today = now_date.isoformat()
     entry = next(
         (d for d in days if isinstance(d, Mapping) and d.get("date") == today), None
     )
-    return None if entry is None else split_day(entry)
+    if entry is not None:
+        split = split_day(entry)
+        if split["quarters_recorded"] == 0:
+            split["grid_kwh"] = split["pv_kwh"] = 0.0
+        return split
+    yesterday = (now_date - timedelta(days=1)).isoformat()
+    parsed = []
+    for d in days:
+        raw = d.get("date") if isinstance(d, Mapping) else None
+        try:
+            parsed.append(date.fromisoformat(raw).isoformat())
+        except (TypeError, ValueError):
+            continue
+    if not parsed or max(parsed) != yesterday:
+        return None
+    return {
+        "grid_kwh": 0.0,
+        "pv_kwh": 0.0,
+        "quarters_recorded": 0,
+        "quarters_expected": None,
+        "coverage_ratio": None,
+        "label": "estimated",
+    }
 
 
 def _battery_grid_charged_today(coordinator: AlphaEmsCoordinator) -> float | None:
@@ -5100,6 +5132,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # Over the sealed days kept, so it can fall when the oldest day ages out.
         value_fn=_net_return_after_wear_value,
         attributes_fn=_net_return_after_wear_attributes,
+        # Bulky six-figure reason and gap text stays live-only (#5660).
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
@@ -7436,6 +7470,12 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: largest nested blocks of ``economic_value`` (#531); both stay in the
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
 #: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
+#: ``net_return_after_wear`` (#5660): the recorded attributes were over 16384
+#: bytes (36183 measured on a full fixture). The five largest families go:
+#: per-regime ``_reason`` 8135, ``_reason`` 4735, per-regime ``_reason_code``
+#: 3571, ``_missing_first`` 2946, ``_missing_last`` 2890 bytes; about 13.9 kB
+#: stay. All stay on the live state; names come from
+#: ``unrecorded_six_figure_attributes``.
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
     {
         "quarters",
@@ -7444,6 +7484,8 @@ UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
         "prices",
         "lp_house_load_kw",
         "plan_vs_executed",
+        # net_return_after_wear (#5660): six-figure reasons and gap edges.
+        *unrecorded_six_figure_attributes(),
     }
 )
 

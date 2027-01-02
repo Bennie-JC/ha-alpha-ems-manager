@@ -768,3 +768,23 @@ async def test_removing_the_entry_deletes_the_write_budget_shadow_store(
     await async_remove_entry(hass, setup_integration)
 
     assert key not in hass_storage
+
+
+async def test_removing_the_entry_deletes_the_reserve_write_lifetime_store(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    hass_storage: dict,
+) -> None:
+    from custom_components.alpha_ems_manager import async_remove_entry
+
+    store = setup_integration.runtime_data.reserve_write_lifetime_store
+    store.record_write("2026-03-01")
+    await store.async_flush()
+    key = f"alpha_ems_manager.{setup_integration.entry_id}.reserve_write_lifetime"
+    assert key in hass_storage
+
+    await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+    await async_remove_entry(hass, setup_integration)
+
+    assert key not in hass_storage

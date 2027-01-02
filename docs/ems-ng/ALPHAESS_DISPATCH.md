@@ -53,7 +53,7 @@ managed reserve writer (`backup_reserve.py`):
 
 - `effective_reserve = max(emergency reserve, min(financial target, SoC))`,
   rounded and bounded to 10-100.
-- There are at most 4 financial writes a day, and a raise lasts at most 12 h.
+- There are at most 16 financial writes a day (15 plan slots, one kept for the restore), and a raise lasts at most 12 h.
 - At or below the floor mode 1 is refused; the reserve raise covers the hold.
 
 Outage and restart: a normal unload or restart keeps the raise

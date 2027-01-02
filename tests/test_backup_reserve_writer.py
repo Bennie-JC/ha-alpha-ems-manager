@@ -43,7 +43,7 @@ FLAG_REGISTER = device.BACKUP_RESERVE_FLAG_READ_REGISTER
 CYCLE_S = 900.0
 #: Plan updates (KIND_FINANCIAL) stop here; the rest of the combined cap is
 #: for restores.
-PLAN_CAP = FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+PLAN_CAP = 3  # pre-D-0607 budget (4 - 1), pinned by the autouse fixture below
 
 
 class FakeHub:
@@ -1798,7 +1798,7 @@ async def test_the_capped_target_is_none_without_target_or_soc(
 
 @pytest.fixture(
     params=[
-        pytest.param((4, 1, 6, 5), id="default-budget"),
+        pytest.param((4, 1, 6, 5), id="legacy-budget"),
         pytest.param((6, 2, 9, 3), id="non-default-budget"),
     ]
 )
@@ -1815,10 +1815,11 @@ def budget(request, monkeypatch):
     return fin_max - reserved, raise_max, small
 
 
-def test_the_default_plan_cap_is_3_of_the_combined_6() -> None:
-    assert PLAN_CAP == 3
-    assert FINANCIAL_MAX_WRITES_PER_DAY == 4  # the 4-cap alone no longer binds plans
-    assert RAISE_MAX_WRITES_PER_DAY == 6
+def test_the_default_plan_cap_is_15_of_the_combined_16(default_budget) -> None:
+    assert FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES == 15
+    assert br._financial_plan_slots(False, False) == 15
+    assert FINANCIAL_MAX_WRITES_PER_DAY == 16
+    assert RAISE_MAX_WRITES_PER_DAY == 16
 
 
 @pytest.mark.parametrize(("reserve", "emergency"), EMERGENCY_STATES)
@@ -2244,12 +2245,12 @@ async def test_write_decisions_do_not_depend_on_the_benefit(
     assert await _write_sequence(hub, benefit) == baseline
 
 
-_OLD_SLOTS = FINANCIAL_MAX_WRITES_PER_DAY - FINANCIAL_RESTORE_RESERVED_WRITES
+_OLD_SLOTS = 3
 
 
 @pytest.mark.parametrize("protects", [False, True])
 @pytest.mark.parametrize("ahead", [False, True])
-@pytest.mark.parametrize("used", range(FINANCIAL_MAX_WRITES_PER_DAY + 1))
+@pytest.mark.parametrize("used", range(4 + 1))
 def test_charge_slot_limit_agrees_across_the_three_readers(
     used: int, ahead: bool, protects: bool
 ) -> None:
@@ -2659,3 +2660,57 @@ def test_a_record_without_write_history_restores_empty() -> None:
     stored = writer.to_dict()
     del stored["write_history"]
     assert _restored(stored).snapshot()["write_history"] == []
+
+
+# -- D-0607: the shipped budget of 16 financial writes a day ----------------------
+
+
+def test_the_15th_and_16th_financial_writes_are_allowed_the_17th_is_not(
+    default_budget,
+) -> None:
+    assert FINANCIAL_MAX_WRITES_PER_DAY == 16
+    assert RAISE_MAX_WRITES_PER_DAY == 16
+    assert FINANCIAL_RESTORE_RESERVED_WRITES == 1
+    assert _financial_plan_slots(False, False) == 15
+    # 15th write: 14 plan writes are done, the last plan slot is still open.
+    assert _held(_slot_writer(14), False) is None
+    assert _slot_writer(14).financial_raise_allowed(True, 0.0) is True
+    # The 16th is the restore (re-assert), which bypasses the plan-slot cap.
+    at_15 = _slot_writer(15)
+    assert _held(at_15, False) == "pending_daily_cap"  # a plan update is refused
+    assert at_15.financial_raise_allowed(True, 0.0) is False
+    assert at_15.financial_writes_remaining == 0
+    # The combined ceiling is the 16th write: the 17th of any kind is refused.
+    spent = _slot_writer(15)
+    spent._real.financial_reassert_today = 1
+    assert spent.financial_hold_available is False
+    assert spent.financial_writes_remaining == 0
+
+
+def test_the_restore_slot_stays_free_for_a_reassert(default_budget) -> None:
+    writer = _slot_writer(15)  # every plan slot spent
+    assert writer.financial_hold_available is False  # no new plan update
+    assert (
+        writer._real.financial_today + writer._real.financial_reassert_today
+        < RAISE_MAX_WRITES_PER_DAY
+    )  # the restore still fits under the combined cap
+    writer._real.financial_reassert_today = 1
+    assert (
+        writer._real.financial_today + writer._real.financial_reassert_today
+        == RAISE_MAX_WRITES_PER_DAY
+    )
+
+
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(request, monkeypatch) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

@@ -399,6 +399,21 @@ def _price_fill(fill: Any) -> dict[str, Any]:
             else None
         ),
         "first_estimated_start": _iso(get("first_estimated_start")),
+        "estimated_cap_shadow": _estimated_cap_shadow(get("estimated_cap_shadow")),
+    }
+
+
+def _estimated_cap_shadow(shadow: Any) -> dict[str, Any] | None:
+    """The read-only estimated-price cap figures: five scalars, or None."""
+    if not isinstance(shadow, dict):
+        return None
+    get = shadow.get
+    return {
+        "estimated_quarters": _count(get("estimated_quarters")),
+        "estimated_mean_eur_kwh": _num(get("estimated_mean_eur_kwh")),
+        "capped_mean_eur_kwh": _num(get("capped_mean_eur_kwh")),
+        "reference_mean_eur_kwh": _num(get("reference_mean_eur_kwh")),
+        "quarters_lowered": _count(get("quarters_lowered")),
     }
 
 

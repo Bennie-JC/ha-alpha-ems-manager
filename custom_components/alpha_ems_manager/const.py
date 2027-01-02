@@ -323,6 +323,17 @@ WRITE_BUDGET_SHADOW_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.write_budget_sh
 WRITE_BUDGET_SHADOW_STORAGE_VERSION: Final = 1
 WRITE_BUDGET_SHADOW_SAVE_DELAY: Final = 60
 WRITE_BUDGET_SHADOW_KEEP_DAYS: Final = 7
+RESERVE_WRITE_LIFETIME_STORAGE_KEY: Final = (
+    f"{DOMAIN}.{{entry_id}}.reserve_write_lifetime"
+)
+RESERVE_WRITE_LIFETIME_STORAGE_VERSION: Final = 1
+RESERVE_WRITE_LIFETIME_SAVE_DELAY: Final = 60
+#: Days of per-day counts kept; also the 30-day average window.
+RESERVE_WRITE_LIFETIME_KEEP_DAYS: Final = 30
+#: Warn when the lifetime total exceeds the first value or the 30-day average
+#: (writes per day) exceeds the second.
+RESERVE_WRITE_LIFETIME_MAX_TOTAL: Final = 6000
+RESERVE_WRITE_LIFETIME_MAX_AVERAGE: Final = 20
 DECISION_DAY_STORAGE_VERSION: Final = 1
 DECISION_DAY_SAVE_DELAY: Final = 30
 
@@ -6811,6 +6822,10 @@ CONF_TERMINAL_OUTLOOK_NET_LOAD: Final = "terminal_outlook_net_load"
 DEFAULT_TERMINAL_OUTLOOK_NET_LOAD: Final = False
 CONF_TERMINAL_DAYTYPE_SHADOW: Final = "terminal_daytype_shadow"
 DEFAULT_TERMINAL_DAYTYPE_SHADOW: Final = False
+#: Cap on ESTIMATED prices (F-728 N1). Off by default; plumbing only,
+#: nothing reads it yet.
+CONF_ESTIMATED_PRICE_CAP: Final = "estimated_price_cap"
+DEFAULT_ESTIMATED_PRICE_CAP: Final = False
 CONF_TOLERATE_ROLE_GAPS: Final = "tolerate_role_gaps"
 DEFAULT_TOLERATE_ROLE_GAPS: Final = False
 CONF_FINANCIAL_HOLD_HYSTERESIS: Final = "financial_hold_hysteresis"

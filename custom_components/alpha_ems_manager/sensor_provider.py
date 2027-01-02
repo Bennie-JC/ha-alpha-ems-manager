@@ -1279,6 +1279,41 @@ def _scope_regime(six: dict[str, Any], scope: str) -> str | None:
     )
 
 
+#: Suffixes of the six-figure attribute families kept out of the recorder (see
+#: ``unrecorded_six_figure_attributes``).
+_UNRECORDED_FIGURE_SUFFIXES: tuple[str, ...] = (
+    "_reason",
+    "_missing_first",
+    "_missing_last",
+)
+
+
+def unrecorded_six_figure_attributes() -> frozenset[str]:
+    """Names of the bulky six-figure attributes that stay live-only.
+
+    Home Assistant matches exact attribute names, so they are generated from
+    the scopes, figures and regimes. Measured on a full fixture (sealed days
+    in all scopes, two regimes, three figures without a value): 36183 bytes in
+    total; per-regime ``_reason`` 8135, ``_reason`` 4735, per-regime
+    ``_reason_code`` 3571, ``_missing_first`` 2946, ``_missing_last`` 2890,
+    the rest (values, ``_days_used``, ``_reason_code``) about 12 kB. The five
+    largest families are dropped (the smallest largest-first set under the
+    16384-byte limit): about 13.9 kB stay recorded. Figure values,
+    ``_days_used`` and the scope-level ``_reason_code`` stay recorded.
+    """
+    names: set[str] = {"lifetime_first_day_reason"}
+    for name in SIX_FIGURE_NAMES:
+        for scope in (*SIX_FIGURE_SCOPES, "today"):
+            names.add(f"{scope}_{name}_reason")
+        for scope in SIX_FIGURE_SCOPES:
+            for suffix in _UNRECORDED_FIGURE_SUFFIXES:
+                names.add(f"{scope}_{name}{suffix}")
+            for regime in _SIX_FIGURE_REGIME_ORDER:
+                names.add(f"{scope}_{regime}_{name}_reason")
+                names.add(f"{scope}_{regime}_{name}_reason_code")
+    return frozenset(names)
+
+
 def flat_six_figures(
     six: dict[str, Any], provisional: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:

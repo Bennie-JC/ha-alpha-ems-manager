@@ -169,8 +169,11 @@ losses and is not the same as the energy stored in the cells. It is an estimate
 (attribute `label: estimated`). The attribute `coverage_ratio` (0 to 1) says which
 share of today's quarters is recorded, and `quarters_recorded` and
 `quarters_expected` give the counts behind it; a low ratio means the figure
-understates the day. It stays unknown, never 0, while no quarter of today is
-recorded.
+understates the day. While no quarter of today is recorded it stays unknown, never 0,
+with one exception: at the day rollover, when the newest register entry is
+exactly yesterday's (or today's entry has no recorded quarter yet), it reports 0
+until the first quarter of the new day is recorded. A register whose newest entry
+is older, an empty register or an unreadable register stays unknown.
 
 ### Battery PV Charged Today
 
@@ -178,7 +181,7 @@ recorded.
 
 Today's battery charge that came from PV, also measured on the AC side. It is an
 estimate too, with the same attributes (`label: estimated`, `coverage_ratio` from 0
-to 1, `quarters_recorded`, `quarters_expected`) and the same unknown-not-zero rule.
+to 1, `quarters_recorded`, `quarters_expected`) and the same unknown-not-zero rule, including the rollover exception of 0 until the first quarter of the new day.
 
 ### Campaign Starts Today
 
@@ -892,6 +895,8 @@ Import saving plus export gain minus wear. Over the sealed days kept, so it can 
 the oldest day ages out. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. The `baseline` of this sensor is a different attribute from the baseline ids `no_battery` and `plain_self_consumption` of the two savings sensors above. Attribute `level` is `after_wear`, next to `sealed_days` and `period`. See "Four savings figures" in [Economics](economics.md).
 
 Headline savings figure per period: day `ng_net_return_today`, month `ng_net_return_month`, total `net_return_after_wear`. All other savings figures are a different level or day set. The diagnostics block `savings_definitions` lists the same mapping as `headline_per_period`; the table is in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
+
+The attributes `<scope>_<figure>_reason`, `<scope>_<regime>_<figure>_reason`, `<scope>_<regime>_<figure>_reason_code`, `<scope>_<figure>_missing_first` and `<scope>_<figure>_missing_last` (and `today_<figure>_reason`) are live-only: they stay on the state but are not recorded, so the recorded attributes stay under the 16384-byte recorder limit. They are absent from history graphs and the long-term record; figure values, `_days_used` and `<scope>_<figure>_reason_code` stay recorded.
 
 The attributes `missing_days` (ISO dates, ascending, at most the 8 most recent) and `missing_days_total` list the calendar days inside the stored range that have no finance day row; empty / 0 without gaps. The attributes `unfigured_days` (ISO dates, ascending, at most the 8 most recent) and `unfigured_days_total` list the days that have a row but no `actual_net_cost_eur` figure; empty / 0 without such rows. Such a missing day is rebuilt once per local day from recorder statistics when possible (labelled `reconstructed`, an estimate); see [Diagnostics](diagnostics.md).
 

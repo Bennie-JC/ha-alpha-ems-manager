@@ -315,3 +315,11 @@ def test_diagnostics_field_true_with_option_on_and_no_charge(monkeypatch) -> Non
     off = _diag_block(monkeypatch, False, rows)
     assert block["last_slot_released_no_night_charge"] is True
     assert off["last_slot_released_no_night_charge"] is False
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

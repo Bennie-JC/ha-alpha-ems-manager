@@ -67,8 +67,9 @@ ligt en de omvormer nooit van het net laat laden. Met de optie `financial_cap_re
 met de SoC van dat moment, zodat een wachtende of herstelde verhoging die bij een hogere SoC
 is bepaald nooit boven de accu staat; een geplande laadrij die dat niveau als doel heeft
 behoudt haar beschermschrijfactie en het niveau komt nooit onder het noodniveau. Er wordt
-nooit een waarde onder 10 % geschreven. De schrijver doet maximaal 6 writes per dag (de teller overleeft herstarts), minstens
-15 minuten uit elkaar; financiële planwrites en herbevestigingen blijven samen binnen die grens.
+nooit een waarde onder 10 % geschreven. Het noodpad doet maximaal 6 writes per dag (de teller overleeft herstarts), minstens
+15 minuten uit elkaar. Financiële planwrites hebben een eigen budget van 16 per dag (15 planslots,
+één gereserveerd voor het herstel) en financiële verhogingen en herbevestigingen blijven samen binnen 16 per dag.
 
 ### Zonder back-up
 
