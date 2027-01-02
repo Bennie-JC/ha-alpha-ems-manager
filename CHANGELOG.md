@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.129]
+
+1.0.0-beta.129 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.129.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.129.md).
+
+### Changed
+
+- Counter samples store a quarter-boundary anchor and a last sample at shutdown, so a restart quarter can be filled (#5726).
+- The counter backfill also retries `counter_unavailable` quarters inside the backfill window, not only `counter_pending` (#5727).
+- Reserve write counters: `lifetime_writes_total` and `writes_total` are explained and reconciled (#5728).
+- Diagnostics show the counter-fill sub-reason (missing, gap, reset) and the sample-buffer size (#5729).
+
 ## [1.0.0-beta.128]
 
 1.0.0-beta.128 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.128.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.128.md).
