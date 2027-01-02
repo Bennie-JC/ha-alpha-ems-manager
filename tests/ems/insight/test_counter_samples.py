@@ -102,3 +102,37 @@ def test_malformed_rows_skipped() -> None:
         "counters": {C: [["bad", 1], [T0.isoformat(), -3], [T0.isoformat(), 2.0], 7]},
     }
     assert CounterSamples.from_dict(raw).samples(C) == [(T0, 2.0)]
+
+
+def test_unchanged_value_kept_across_quarter_boundary() -> None:  # AC-1
+    buf = CounterSamples()
+    assert buf.add(C, T0 + timedelta(minutes=14), 1.0)
+    # Earlier quarter, unchanged, only 2 minutes later: anchor is stored.
+    assert buf.add(C, T0 + timedelta(minutes=16), 1.0)
+    # Same quarter again within the dedupe interval: dropped.
+    assert not buf.add(C, T0 + timedelta(minutes=20), 1.0)
+    assert len(buf.samples(C)) == 2
+
+
+def test_from_dict_current_format_loads_unchanged() -> None:  # AC-6
+    buf = CounterSamples()
+    buf.add(C, T0, 1.0)
+    buf.add(C, T0 + timedelta(minutes=16), 1.0)
+    buf.add(D, T0, 2.5)
+    doc = buf.to_dict()
+    again = CounterSamples.from_dict(doc)
+    assert again.samples(C) == buf.samples(C)
+    assert again.samples(D) == buf.samples(D)
+    assert again.to_dict() == doc
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"v": 1, "counters": {C: "x"}},
+        {"v": 1, "counters": {C: [["not-a-time", 1.0]]}},
+        {"v": 1, "counters": {C: [[T0.isoformat(), -1.0]]}},
+    ],
+)
+def test_from_dict_malformed_document_gives_empty_buffer(raw) -> None:  # AC-6
+    assert CounterSamples.from_dict(raw).samples(C) == []
