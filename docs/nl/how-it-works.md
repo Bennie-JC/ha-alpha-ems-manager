@@ -77,6 +77,9 @@ valt tegen, je verbruik loopt anders, of de prijzen van morgen worden gepublicee
 **Een kwartier dat al begonnen is, ligt vast.** Dat wordt niet onder de regelaar
 weggeschreven. Wat er in dat kwartier gemist is, wordt ook niet later ingehaald.
 
+
+**Waarom een nachtplan op geschatte prijzen kan rusten.** De prijzen van morgen worden meestal in de middag gepubliceerd. Een plan dat eerder is gemaakt, en een nachtplan dat doorloopt tot de volgende dag, kan daardoor kwartieren bevatten waarvan de prijs slechts een schatting is. De optie `estimated_price_cap` (standaard uit) kan zulke kwartieren begrenzen op de gepubliceerde prijs van dezelfde positie een dag eerder; staat de optie uit, dan is het plan ongewijzigd. Wat de cap zou hebben gedaan staat in `price_fill.estimated_cap_shadow` in de diagnostiek.
+
 ---
 
 # Praktijkvoorbeelden

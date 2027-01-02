@@ -940,6 +940,17 @@ The probe measures why the battery can stay above the reserve in the evening; it
 
 The euro figure is a flat-price estimate, not a bound. The reserve, the inverter's own 10 % discharge cutoff and the registers are never touched. The record is `write_feasibility.planner_variant_shadow` in the diagnostics and lives in memory only.
 
+### Cap on estimated prices (`estimated_price_cap`)
+
+**Default: off.** Advanced options.
+
+| | |
+|---|---|
+| **OFF** | The plan is unchanged: estimated quarters keep their own estimated price. |
+| **ON** | A quarter whose price is estimated (not yet published) is capped at the price of the same position one day earlier, when that position is a published quarter. Published quarters are never changed. The capped series feeds the planner and the outlook only. |
+
+The cap only lowers a price, never raises it. The reserve, the inverter's own 10 % discharge cutoff and the registers are never touched. What the cap would do is always visible, also when the option is off, in `insight.price_fill.estimated_cap_shadow` in the diagnostics.
+
 ### Battery investment (gross)
 
 **What do I enter?** What your battery cost, including tax and installation.

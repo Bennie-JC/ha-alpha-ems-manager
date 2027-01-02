@@ -77,6 +77,9 @@ disappoints, your load runs differently, or tomorrow's prices are published.
 **A quarter that has already started is frozen.** It is not rewritten under the
 controller. Energy missed in that quarter is not made up later either.
 
+
+**Why a night plan may rest on estimated prices.** Next-day prices are usually published in the afternoon. A plan made earlier, and a night plan that reaches into the next day, can therefore contain quarters whose price is only an estimate. The option `estimated_price_cap` (off by default) can cap such quarters at the published price of the same position one day earlier; when it is off, the plan is unchanged. What the cap would have done is recorded in `price_fill.estimated_cap_shadow` in the diagnostics.
+
 ---
 
 # Worked examples
