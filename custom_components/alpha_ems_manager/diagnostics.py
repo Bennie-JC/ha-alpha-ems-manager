@@ -1340,6 +1340,49 @@ def _boiler_kwh_by_kind_day(raw: Any) -> dict[str, float | None] | None:
     return out
 
 
+_BOILER_DOMINANT_KEYS = (
+    ("draw", "draw_kwh_el"),
+    ("losses", "losses_kwh_el"),
+    ("heat_up", "heat_up_kwh_el"),
+    ("legionella_extra", "legionella_extra_kwh_el"),
+)
+_BOILER_DRAW_BASIS_KEYS = ("basis", "basis_days", "confident", "conversion")
+
+
+def _boiler_day_ratio(planned: Any, measured: Any) -> float | None:
+    """Planned / measured kWh unrounded; ``None`` without a positive measured."""
+    for value in (planned, measured):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value):
+            return None
+    return planned / measured if measured > 0 else None
+
+
+def _boiler_day_plan_facts(runner: Any, iso: Any) -> tuple[str | None, Any]:
+    """Dominant component and draw basis of the plan that produced a day."""
+    try:
+        kept = runner.boiler_decomposition_for_day(str(iso))
+    except Exception:
+        return None, None
+    if not isinstance(kept, Mapping):
+        return None, None
+    best: tuple[float, str] | None = None
+    for name, key in _BOILER_DOMINANT_KEYS:
+        value = kept.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if math.isfinite(value) and (best is None or value > best[0]):
+            best = (value, name)
+    basis = kept.get("draw_basis")
+    draw_basis = (
+        {k: basis.get(k) for k in _BOILER_DRAW_BASIS_KEYS}
+        if isinstance(basis, Mapping) and basis
+        else None
+    )
+    return (best[1] if best else None), draw_basis
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -1354,6 +1397,14 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     labels and never enter an average. ``days`` lists every window day, oldest
     first, with its planned and measured figures, coverage and reason
     (``not_settled`` without a settlement); missing values are ``None``.
+    Observe-only per-day fields: ``ratio`` is planned / measured kWh (2
+    decimals, ``None`` without a positive measured or a planned value),
+    ``dominant_component`` the largest kept component (``draw``, ``losses``,
+    ``heat_up`` or ``legionella_extra``) and ``draw_basis`` the basis of the
+    plan that produced the day (both ``None`` when that decomposition is no
+    longer kept). ``ratio_mean`` is the arithmetic mean of the unrounded
+    per-day ratios over days that have one (NOT sum planned / sum measured),
+    ``None`` without such a day.
     """
     out: dict[str, Any] = {
         "window_days": BOILER_SETTLEMENT_DAYS,
@@ -1367,12 +1418,15 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         "measured_eur_avg": None,
         "delta_eur_avg": None,
         "overlap_kwh_avg": None,
+        "ratio_mean": None,
         "days": [],
     }
     try:
         store = getattr(coordinator, "finance_day_store", None)
         if store is None:
             return out
+        runner = getattr(coordinator, "ems_shadow", None)
+        ratios: list[float] = []
         days = store.days()[-BOILER_SETTLEMENT_DAYS:]
         covered = []
         reasons: dict[str, int] = {}
@@ -1384,6 +1438,15 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
             day_entry["kwh_by_kind"] = _boiler_kwh_by_kind_day(
                 row.get("boiler_kwh_by_kind")
             )
+            raw_ratio = _boiler_day_ratio(
+                day_entry["planned_kwh"], day_entry["measured_kwh"]
+            )
+            day_entry["ratio"] = None if raw_ratio is None else round(raw_ratio, 2)
+            if raw_ratio is not None:
+                ratios.append(raw_ratio)
+            dominant, draw_basis = _boiler_day_plan_facts(runner, iso)
+            day_entry["dominant_component"] = dominant
+            day_entry["draw_basis"] = draw_basis
             per_day.append(day_entry)
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
@@ -1392,6 +1455,8 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
                 out["last_reason"] = item["reason"]
         out["reasons"] = reasons
         out["days"] = per_day
+        if ratios:
+            out["ratio_mean"] = round(sum(ratios) / len(ratios), 2)
         keys = {
             "planned_kwh_avg": "planned_kwh",
             "measured_kwh_avg": "measured_kwh",
