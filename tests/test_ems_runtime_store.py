@@ -418,3 +418,31 @@ async def test_reserve_raise_round_trip_old_store_and_malformed(
     await reloaded.async_load()
     assert reloaded.get("reserve_raise") is None
     assert reloaded.set_section("reserve_raise", payload)
+
+
+async def test_battery_counter_samples_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"advice_state": {"topics": {}}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("battery_counter_samples") is None
+    payload = {"v": 1, "counters": {"c": [["2027-01-02T10:00:00+00:00", 1.0]]}}
+    assert store.set_section("battery_counter_samples", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("battery_counter_samples") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"battery_counter_samples": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("battery_counter_samples") is None
+    assert reloaded.set_section("battery_counter_samples", payload)

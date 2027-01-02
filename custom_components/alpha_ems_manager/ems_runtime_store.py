@@ -80,6 +80,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     raise_doc = raw.get("reserve_raise")
     if isinstance(raise_doc, dict):  # additive section: malformed resets, never blocks
         doc["reserve_raise"] = raise_doc
+    samples_doc = raw.get("battery_counter_samples")
+    if isinstance(samples_doc, dict):  # additive section: malformed resets
+        doc["battery_counter_samples"] = samples_doc
     backup = raw.get("backup_reserve")
     if isinstance(backup, dict):  # additive section: malformed resets, never blocks
         doc["backup_reserve"] = backup

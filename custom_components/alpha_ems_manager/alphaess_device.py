@@ -80,6 +80,11 @@ SENSOR_DISPATCH_ACTIVE_POWER = "sensor.alphaess_dispatch_active_power"
 SENSOR_DISPATCH_SOC = "sensor.alphaess_dispatch_soc"
 SENSOR_DISPATCH_TIME = "sensor.alphaess_dispatch_time"
 
+#: Cumulative inverter energy counters (kWh), sampled into a persisted buffer.
+#: AlphaESS specific: a missing entity is skipped.
+SENSOR_BATTERY_TOTAL_CHARGE = "sensor.alphaess_total_energy_charge_battery"
+SENSOR_BATTERY_TOTAL_DISCHARGE = "sensor.alphaess_total_energy_discharge_battery"
+
 #: Read for reporting only. It is a flash-backed grid-safety setting, and the
 #: dispatch path does not honour it -- which is exactly why the export condition
 #: exists in software instead.
