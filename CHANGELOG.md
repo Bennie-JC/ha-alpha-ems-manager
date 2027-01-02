@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.130]
+
+1.0.0-beta.130 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.130.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.130.md).
+
+### Fixed
+
+- Emergency EV fix (#5735): an Easee charger without any limit read-back entity no longer blocks live writes. The new option `ev_write_without_readback` (default off) accepts a live write whose service call succeeded, unverified.
+
 ## [1.0.0-beta.129]
 
 1.0.0-beta.129 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.129.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.129.md).
