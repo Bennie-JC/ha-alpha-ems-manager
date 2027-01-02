@@ -305,6 +305,7 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
+from .ems.forecast.estimated_cap import cap_estimated_prices
 from .ems.forecast.holidays import is_dutch_public_holiday
 from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
@@ -3896,6 +3897,14 @@ def snapshot_from_refresh(
         first,
         len(imports),
     )
+    # Estimated-price cap (off by default): lower the estimated quarters to the
+    # published quarter one day earlier. Placed after the tariff assessment so
+    # that sees the uncapped series; it feeds the LP and the outlook only.
+    # Exports stay unchanged: the night plan has no export.
+    imports_uncapped = tuple(imports)
+    estimated_cap_n = 0
+    if getattr(cfg, "estimated_price_cap", False) is True:
+        imports, estimated_cap_n = cap_estimated_prices(imports, supplier_steps)
     outlook = _later_outlook(
         view,
         load,
@@ -4008,6 +4017,8 @@ def snapshot_from_refresh(
         day2_pv_used=outlook is not None or day2_appended,
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
+        estimated_cap_n=estimated_cap_n,
+        imports_uncapped=imports_uncapped,
         **_fill_detail(view, first, supplier_steps, len(imports), fill_info),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
         pv_updated_at=_source_updated_at(

@@ -301,6 +301,10 @@ class BridgeSnapshot:
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
+    # Estimated-price cap hand-off (shadow figure): quarters the cap lowered
+    # (0 with the option off) and the plan price series before the cap.
+    estimated_cap_n: int = 0
+    imports_uncapped: tuple[float, ...] = ()
     # Price fill detail (diagnostics only): first and last forecast-filled
     # quarter start, first quarter without an all-in supplier price, how many
     # filled quarters the own store held a market price for, and the supplier
