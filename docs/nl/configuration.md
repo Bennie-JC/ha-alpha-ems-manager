@@ -685,7 +685,7 @@ niet voor nodig.
 
 | | |
 |---|---|
-| **UIT** | Zoals voorheen: laat de grensverversing geen schemarij over voor het lopende kwartier, dan opent geen kwartier en wordt de geplande netlading als `no_schedule_row` vastgelegd. |
+| **UIT** | Zoals voorheen: laat de grensverversing geen schemarij over voor het lopende kwartier, dan opent geen kwartier en wordt de geplande netlading als `no_schedule_row` vastgelegd, of als `no_soc_headroom` als de accu er geen ruimte voor heeft. |
 | **AAN** | Is het gepubliceerde doel een uitvoerbare `grid_charge` die nu geldt en heeft het bevroren schema daarvoor geen uitvoerbare rij, dan wordt één rij toegelaten uit datzelfde doel. SoC-ruimte en de veiligheidsgrenzen beslissen nog of het start en benoemen een weigering zo niet. |
 
 Reservevloer, de eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
