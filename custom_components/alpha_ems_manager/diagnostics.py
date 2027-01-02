@@ -205,6 +205,7 @@ from .ems.insight.practice_evidence import (
     _quarter_key,
     build_practice_evidence,
 )
+from .ems.insight.price_estimate_check import check_price_estimates
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.recurring_faults import (
     charge_while_hold_quarters,
@@ -3779,6 +3780,7 @@ def forecast_archive_diagnostics(coordinator: Any) -> dict[str, Any]:
 
 
 _FORECAST_ARCHIVE_MAX_QUARTERS = 96
+PRICE_ESTIMATE_CHECK_DAYS = 14
 
 
 def _plan_input_quarter_starts(record: dict[str, Any]) -> list[str | None]:
@@ -5398,6 +5400,45 @@ def _learning_journal_block(coordinator: Any) -> dict[str, Any]:
             else "no learning journal lines yet"
         )
     return block
+
+
+def _price_estimate_check_block(coordinator: Any) -> dict[str, Any]:
+    """Estimated versus later published price over the last 14 days.
+
+    Read-only: reads the plan-input archive and the quarter history, writes
+    nothing and never raises; a missing store gives None figures and a reason.
+    """
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        if store is None:
+            raise LookupError
+        now = dt_util.now()
+        oldest = (now - timedelta(days=PRICE_ESTIMATE_CHECK_DAYS + 1)).date()
+        records: list[Any] = []
+        quarters: list[Any] = []
+        for day in store.days():
+            if day < oldest.isoformat():
+                continue
+            sections = store.get_day(day) or {}
+            records.extend((sections.get("plan_inputs") or {}).get("records") or [])
+            history = (sections.get("quarter_history") or {}).get("quarters") or {}
+            quarters.extend(history.values() if isinstance(history, dict) else history)
+        return check_price_estimates(
+            records,
+            quarters,
+            now,
+            dt_util.DEFAULT_TIME_ZONE,
+            PRICE_ESTIMATE_CHECK_DAYS,
+        )
+    except Exception:
+        return {
+            "days": 0,
+            "mean_bias_eur_kwh": None,
+            "estimated_quarters": 0,
+            "grid_import_kwh_on_estimated": None,
+            "reason": "not computed: evidence store not available",
+            "rows": [],
+        }
 
 
 def _decision_days_block(coordinator: Any) -> dict[str, Any]:
@@ -7763,6 +7804,7 @@ async def async_get_config_entry_diagnostics(
     )
     report["cycle_settlements"] = _cycle_settlements_block(coordinator)
     report["decision_days"] = _decision_days_block(coordinator)
+    report["price_estimate_check"] = _price_estimate_check_block(coordinator)
     report["learning_journal"] = _learning_journal_block(coordinator)
     report["hold_settlements"] = _hold_settlements_block(coordinator)
     report["purchase_value"] = _purchase_value_block(coordinator)

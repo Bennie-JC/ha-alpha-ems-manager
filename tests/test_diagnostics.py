@@ -180,6 +180,7 @@ async def test_diagnostics_report_every_documented_section(
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        "price_estimate_check",
         # Learning journal lines and counts (record only).
         "learning_journal",
         # Settled hold decisions of the stored decision rows (display only).
