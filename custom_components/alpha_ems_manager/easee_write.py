@@ -159,6 +159,8 @@ class EvWriteState:
     #: A resume command was sent for the manual switch-on and no stop (limit 0)
     #: has been written since; memory only.
     resume_sent: bool = False
+    #: The last write ran without any read-back source (diagnostics); memory only.
+    readback_none: bool = False
 
     def record_write(self, current: float, now: datetime) -> None:
         """Count one successful write in the evidence counters."""
@@ -344,6 +346,7 @@ async def async_write_ev_limit(
     now: datetime,
     manual: bool = False,
     exit_blocker: str | None = None,
+    readback_none: bool = False,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows.
 
@@ -355,7 +358,13 @@ async def async_write_ev_limit(
     ``ev_require_exit_checks``). While it is set, the first live write of a cycle
     series is refused (``skipped``/``exit_check_blocked``); once the EMS holds a
     written limit, a release or off write is never refused.
+
+    ``readback_none=True`` (the runner passes it when no limit read-back source
+    exists at all) skips the pre-read and the ownership check and does not read
+    the charger after the write: a write whose blocking service call succeeded
+    ends as ``written`` with ``readback_matches_write`` left ``None``.
     """
+    state.readback_none = readback_none
     if not manual and not ev_write_allowed(options):
         return _result(state, WriteResult(SKIPPED, "ev_shadow"))
     permit = ev_permit(options)
@@ -415,20 +424,21 @@ async def async_write_ev_limit(
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     written = state.last_written
     read = None
-    if written is not None and state.ownership.yield_until is None:
-        read = await _read_scalar(read_limit)
-        if read is None:
-            return _result(state, WriteResult(SKIPPED, "read_failed"))
-    decision, state.ownership = decide(
-        state.ownership,
-        written,
-        read,
-        now,
-        EV_YIELD_FOR,
-        tolerance=EV_LIMIT_TOLERANCE_A,
-    )
-    if decision is Decision.YIELD:
-        return _result(state, WriteResult(SKIPPED, "yield_external"))
+    if not readback_none:
+        if written is not None and state.ownership.yield_until is None:
+            read = await _read_scalar(read_limit)
+            if read is None:
+                return _result(state, WriteResult(SKIPPED, "read_failed"))
+        decision, state.ownership = decide(
+            state.ownership,
+            written,
+            read,
+            now,
+            EV_YIELD_FOR,
+            tolerance=EV_LIMIT_TOLERANCE_A,
+        )
+        if decision is Decision.YIELD:
+            return _result(state, WriteResult(SKIPPED, "yield_external"))
     data: dict[str, Any] = {
         "device_id": device_id.strip(),
         "current": current,
@@ -464,6 +474,10 @@ async def async_write_ev_limit(
         await _call_limit(hass, body, _context(context_registry))
 
     async def read_one() -> float:
+        if readback_none:
+            # No read-back source exists: the succeeded blocking service call is
+            # the only evidence, so the actuator's read confirms the command.
+            return current
         read = await read_limit()
         if read is None:
             raise ValueError("charger limit unreadable")
@@ -490,7 +504,9 @@ async def async_write_ev_limit(
     )
     result = await async_actuate(actuator, intent, permission, EV_LIMIT_TOLERANCE_A)
     status, detail = actuation_outcome(result, actuator)
-    if result.wrote and compared:
+    if readback_none and result.wrote:
+        state.readback_matches_write = None
+    elif result.wrote and compared:
         # The verdict of the read-back that followed this live write.
         state.readback_matches_write = (
             math.isfinite(compared[-1])

@@ -8343,6 +8343,7 @@ async def async_get_config_entry_diagnostics(
             "decision": ev_write.session_decision,
             "since": since.isoformat() if since else None,
         }
+        report["ev_write"]["readback"] = "none" if ev_write.readback_none else None
         report["ev_write"]["evidence"] = ev_write_evidence(ev_write, dt_util.utcnow())
     if last is not None:
         report["ev_write"].update(

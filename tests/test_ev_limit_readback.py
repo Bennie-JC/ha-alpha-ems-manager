@@ -193,3 +193,14 @@ def test_a_real_write_records_the_readback_and_the_counters():
     state = runner.ev_write
     assert state.max_written == 10.0 and state.writes_over_limit == 0
     assert state.last_readback == 10.0 and state.readback_at is not None
+
+
+def test_gate_stays_closed_blind_without_the_option_and_opens_with_it():  # #5735
+    coord = _coord(_live(), {})
+    assert _runner().ev_shadow_diagnostics(coord)["limit_readback"] == (
+        READBACK_UNAVAILABLE
+    )
+    assert ems_runner._ev_readback_none(coord) is True
+    # A configured source that cannot be read is not "no source".
+    configured = _coord(_live(ev_limit_readback_entity=READBACK), {})
+    assert ems_runner._ev_readback_none(configured) is False

@@ -908,6 +908,8 @@ DEFAULT_EV_SHADOW_JOINT_ENABLED: Final = False
 #: Live hold of a charger that charges although nothing was ever written (#4436).
 CONF_EV_HOLD_WHEN_IDLE_ENABLED: Final = "ev_hold_when_idle_enabled"
 DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED: Final = False
+CONF_EV_WRITE_WITHOUT_READBACK: Final = "ev_write_without_readback"
+DEFAULT_EV_WRITE_WITHOUT_READBACK: Final = False
 CONF_EV_REQUIRE_EXIT_CHECKS: Final = "ev_require_exit_checks"
 DEFAULT_EV_REQUIRE_EXIT_CHECKS: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV

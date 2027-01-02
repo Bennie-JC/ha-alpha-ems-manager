@@ -139,6 +139,17 @@ the plan.
 
 ---
 
+### Write without read-back (optional)
+
+`ev_write_without_readback`
+**What is this?** Off by default. Only for a charger without a charger-limit read-back entity
+(`ev_limit_readback_entity` empty and no limit in the charger entity's attributes). With it on
+and the EV stage `live`, a limit write counts as done once the service call succeeded. The
+write is then not read back and not verified, and the diagnostics show `readback: none`.
+
+**Leave it off?** Then, without a read-back source, live EV writes stay blocked. A charger
+limit that was written falls back by itself after its time to live.
+
 ## Step 2: Battery
 
 ### Battery state of charge

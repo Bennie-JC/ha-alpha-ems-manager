@@ -1619,3 +1619,177 @@ def test_shadow_stage_keeps_its_own_reason_with_a_blocker(released):
         )
     )
     assert (r.status, r.detail) == ("skipped", "ev_shadow")
+
+
+# -- No read-back source: write blind behind ev_write_without_readback (#5735) --
+
+TRACKER = "device_tracker.synthetic_charger"
+BLIND = {"ev_write_without_readback": True}
+
+
+def _nosource_options(**extra):
+    """Options without a read-back entity; the charger entity has network data."""
+    opts = _options(ev_charger_entity=TRACKER, **extra)
+    opts.pop("ev_limit_readback_entity")
+    return opts
+
+
+def _nosource_coordinator(options):
+    coord = _coordinator(options, "active")
+    coord.hass.states.get = lambda eid: (
+        SimpleNamespace(state="home", attributes={"ip_address": "192.0.2.1"})
+        if eid == TRACKER
+        else None
+    )
+    return coord
+
+
+def _blind_read(_=None):
+    async def read():
+        raise AssertionError("the charger limit must not be read without a source")
+
+    return read
+
+
+def _blind_write(hass, intent, options, state, *, now=NOW, manual=False):
+    return asyncio.run(
+        async_write_ev_limit(
+            hass,
+            intent,
+            options,
+            control_mode="active",
+            state=state,
+            read_limit=_blind_read(),
+            now=now,
+            manual=manual,
+            readback_none=True,
+        )
+    )
+
+
+def test_blind_write_is_written_without_a_readback_verdict(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState()
+    r = _blind_write(hass, _intent(16.0), _nosource_options(), state, manual=True)
+    assert r.status == "written"
+    assert _actions(hass) == ["start"]
+    assert _order(hass) == ["action_command", "set_charger_dynamic_limit"]
+    body = hass.services.async_call.await_args.args[2]
+    assert body["current"] == 16.0 and body["time_to_live"] == 30
+    assert state.readback_matches_write is None
+    assert state.last_written == 16.0 and state.written_at == NOW
+    assert state.max_written == 16.0 and state.readback_none is True
+
+
+def test_blind_write_renews_and_clears_on_the_ttl(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    opts = _nosource_options()
+    _blind_write(hass, _intent(16.0), opts, state)
+    r = _blind_write(hass, _intent(16.0), opts, state, now=NOW + timedelta(minutes=5))
+    assert r.status == "unchanged"
+    later = NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES * 0.6)
+    r = _blind_write(hass, _intent(16.0), opts, state, now=later)
+    assert r.status == "written" and hass.services.async_call.await_count == 2
+    assert state.written_at == later
+    # Past the TTL the limit is gone: it is forgotten, then written again.
+    state.written_at = NOW
+    r = _blind_write(
+        hass,
+        _intent(16.0),
+        opts,
+        state,
+        now=NOW + timedelta(minutes=EV_WRITE_TIME_TO_LIVE_MINUTES + 1),
+    )
+    assert r.status == "written" and hass.services.async_call.await_count == 3
+
+
+def test_configured_source_returning_none_still_fails_read(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    state.last_written, state.written_at = 10.0, NOW
+    r = _write(
+        hass, _intent(12.0), _options(), state=state, read=AsyncMock(return_value=None)
+    )
+    assert (r.status, r.detail) == ("skipped", "read_failed")
+
+
+def test_plan_path_live_blind_hold_then_plan_in_the_runner(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    coord = _nosource_coordinator(_nosource_options(**HOLD, **BLIND))
+    runner = _runner(_intent(0.0, on=False))
+    asyncio.run(runner._write_ev(coord))
+    calls = coord.hass.services.async_call.await_args_list
+    assert [c.args[1] for c in calls] == ["set_charger_dynamic_limit"]
+    assert calls[0].args[2]["current"] == 0.0 and calls[0].args[2]["time_to_live"]
+    assert runner.ev_write.last_written == 0.0
+    assert runner.ev_write.last_result.status == "written"
+    runner.ev_plan = ems_runner.EvDevicePlan(_intent(16.0), 2.0, 2000.0, None, 1)
+    asyncio.run(runner._write_ev(coord))
+    calls = coord.hass.services.async_call.await_args_list
+    assert [c.args[1] for c in calls] == ["set_charger_dynamic_limit"] * 2
+    assert calls[1].args[2]["current"] == 16.0 and calls[1].args[2]["time_to_live"]
+    assert runner.ev_write.last_result.status == "written"
+    assert runner.ev_write.readback_matches_write is None
+
+
+def test_plan_path_without_the_option_writes_nothing_blind(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    coord = _nosource_coordinator(_nosource_options(**HOLD))
+    runner = _runner(_intent(16.0))
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+    assert runner.ev_write.last_result.detail == "ev_shadow"
+
+
+def test_plan_path_with_a_configured_source_is_not_blind(released, monkeypatch):
+    """The option alone never opens the gate while a source is configured."""
+    _status(monkeypatch, "charging")
+    coord = _coordinator(_options(**BLIND), "active")
+    coord.hass.states.get = lambda eid: None  # configured but unreadable
+    runner = _runner(_intent(16.0))
+    asyncio.run(runner._write_ev(coord))
+    coord.hass.services.async_call.assert_not_called()
+
+
+def test_blind_plan_path_awaiting_authorization_sends_start_once(released, monkeypatch):
+    _status(monkeypatch, "awaiting_authorization")
+    hass = _hass()
+    state = EvWriteState()
+    _blind_write(hass, _intent(16.0), _nosource_options(), state)
+    assert _actions(hass) == ["start"]
+
+
+@pytest.mark.parametrize("word", ["paused", "awaiting_start"])
+def test_blind_plan_path_never_resumes_a_user_pause(released, monkeypatch, word):
+    _status(monkeypatch, word)
+    hass = _hass()
+    r = _blind_write(hass, _intent(16.0), _nosource_options(), EvWriteState())
+    assert r.status == "written"
+    assert _actions(hass) == []
+
+
+def test_diagnostics_report_readback_none(released, monkeypatch):
+    from custom_components.alpha_ems_manager.diagnostics import ev_write_evidence
+
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    _blind_write(hass, _intent(16.0), _nosource_options(), state)
+    evidence = ev_write_evidence(state, NOW)
+    assert evidence["readback_matches_write"] is None
+    assert evidence["last_written_a"] == 16.0
+
+
+def test_echoing_source_still_verifies_zero_and_sixteen(released, monkeypatch):
+    _status(monkeypatch, "charging")
+    hass = _hass()
+    state = EvWriteState()
+    opts = _options(**HOLD)
+    r = _write(hass, _intent(0.0, on=False), opts, state=state)
+    assert r.status == "written" and state.readback_matches_write is True
+    r = _write(hass, _intent(16.0), opts, state=state)
+    assert r.status == "written" and state.readback_matches_write is True
