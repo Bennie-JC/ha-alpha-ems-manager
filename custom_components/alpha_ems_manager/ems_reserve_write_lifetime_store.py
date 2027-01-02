@@ -1,7 +1,7 @@
-"""Lifetime write counter of the backup reserve register 0x0850.
+"""Lifetime write counter of the backup reserve register.
 
 One ``.storage`` document per entry, ``{"total": int, "days": {day: count}}``:
-every successful 0x0850 write since the first one, plus the per-day counts of
+every successful backup-reserve write since the first one, plus the per-day counts of
 the last ``RESERVE_WRITE_LIFETIME_KEEP_DAYS`` days. Diagnostics and a WARNING
 only: nothing here reads back into a plan or write path, and counting never
 writes to the inverter (storage only, delayed save). A document that cannot be
@@ -118,7 +118,7 @@ class ReserveWriteLifetimeStore:
             if not self._warned:
                 self._warned = True
                 _LOGGER.warning(
-                    "Backup reserve register 0x0850 flash wear: %d lifetime writes "
+                    "Backup reserve register flash wear: %d lifetime writes "
                     "(limit %d), %.2f writes per day over 30 days (limit %d)",
                     self.total,
                     RESERVE_WRITE_LIFETIME_MAX_TOTAL,

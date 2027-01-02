@@ -705,7 +705,7 @@ class BackupReserveWriter:
         self._read = read
         self._write = write
         self._settle_s = settle_s
-        #: Lifetime 0x0850 write counter (storage only); ``None`` until wired.
+        #: Lifetime backup-reserve write counter (storage only); ``None`` until wired.
         self.lifetime_store: Any = None
         #: Raw time-period flag register, read only; ``None`` when unread.
         self.time_period_flag: int | None = None
