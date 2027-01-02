@@ -94,7 +94,11 @@ from .const import (
     STORAGE_VERSION,
 )
 from .contract_comparison import build_comparison
-from .coordinator import AlphaEmsCoordinator
+from .coordinator import (
+    AlphaEmsCoordinator,
+    _hold_gate_choice,
+    _holding_values,
+)
 from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import (
@@ -6335,6 +6339,40 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
     return dict(shadow)
 
 
+def _hold_amounts_block(coordinator: Any) -> dict[str, Any]:
+    """The hold amounts side by side, each labelled; display only.
+
+    ``hold_value_gate_eur`` is the value the reserve gate gets at write time
+    (not necessarily from the same hold run as the others). Never raises;
+    missing inputs give ``None``.
+    """
+    out: dict[str, Any] = {
+        "hold_value_gate_eur": None,
+        "gate_source": None,
+        "display_multiday_net_eur": None,
+        "hold_value_cumulative_eur": None,
+        "hold_value_uncapped_eur": None,
+    }
+    try:
+        config = getattr(coordinator, "config", None)
+        worthy = getattr(config, "hold_value_worthy", False) is True
+        out["hold_value_gate_eur"], out["gate_source"] = _hold_gate_choice(
+            coordinator, worthy
+        )
+        uncapped, cumulative = _holding_values(coordinator)
+        out["hold_value_uncapped_eur"] = uncapped
+        out["hold_value_cumulative_eur"] = cumulative
+        display = getattr(
+            getattr(coordinator, "decision_explanation", None),
+            "display_benefit_eur",
+            None,
+        )
+        out["display_multiday_net_eur"] = display
+    except Exception:  # diagnostics never raise
+        pass
+    return out
+
+
 WRITE_BUDGET_SHADOW_KEYS: Final = (
     "extra_financial_writes",
     "within_budget",
@@ -7946,6 +7984,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["payback_window"] = _payback_window_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
+    report["hold_amounts"] = _hold_amounts_block(coordinator)
     report["write_budget_shadow"] = _write_budget_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)

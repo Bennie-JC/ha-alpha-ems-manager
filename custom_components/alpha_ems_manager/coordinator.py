@@ -4129,19 +4129,48 @@ def _holding_values(coordinator: Any) -> tuple[Any, Any]:
     return held.get("benefit_eur"), held.get("benefit_cumulative_eur")
 
 
+def _holding_value_choice(coordinator: Any) -> tuple[Any, str]:
+    """``(value, source)`` of the hold value (cumulative when on and finite)."""
+    old, corrected = _holding_values(coordinator)
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "hold_value_cumulative", False) is True and _finite_number(
+        corrected
+    ):
+        return corrected, "holding_value_cumulative"
+    return old, "holding_value_legacy"
+
+
 def _holding_value(coordinator: Any) -> Any:
     """The hold value that drives the gate and the worthy test.
 
     The corrected cumulative value when ``hold_value_cumulative`` is on and it
     is finite, else the old ``benefit_eur`` (the 1.0.0-beta.113 value).
     """
-    old, corrected = _holding_values(coordinator)
-    config = getattr(coordinator, "config", None)
-    if getattr(config, "hold_value_cumulative", False) is True and _finite_number(
-        corrected
-    ):
-        return corrected
-    return old
+    return _holding_value_choice(coordinator)[0]
+
+
+def _hold_gate_choice(
+    coordinator: Any, hold_value_worthy: bool = False
+) -> tuple[float | None, str | None]:
+    """``(value, source)`` of the write-gate hold benefit.
+
+    Source is ``plan_benefit`` when the decision explanation wins,
+    ``holding_value_cumulative`` or ``holding_value_legacy`` when the holding
+    figure wins, ``None`` with no value.
+    """
+    benefit = getattr(
+        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
+    )
+    value, holding_source = _holding_value_choice(coordinator)
+    if hold_value_worthy:
+        candidate = hold_gate_benefit_choices(benefit, value)["candidate_eur"]
+        if candidate is not None and candidate == value and benefit == 0.0:
+            return candidate, holding_source
+    if isinstance(benefit, float):
+        return benefit, "plan_benefit"
+    if _finite_number(value):
+        return float(value), holding_source
+    return None, None
 
 
 def _hold_gate_benefit(
@@ -4152,23 +4181,7 @@ def _hold_gate_benefit(
     The decision explanation first, then the holding figure, else None. With
     ``hold_value_worthy`` a zero plan benefit yields to a greater holding value.
     """
-    benefit = getattr(
-        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
-    )
-    value = _holding_value(coordinator)
-    if hold_value_worthy:
-        candidate = hold_gate_benefit_choices(benefit, value)["candidate_eur"]
-        if candidate is not None and candidate == value and benefit == 0.0:
-            return candidate
-    if isinstance(benefit, float):
-        return benefit
-    if (
-        isinstance(value, float | int)
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    ):
-        return float(value)
-    return None
+    return _hold_gate_choice(coordinator, hold_value_worthy)[0]
 
 
 def _stored_hold_benefit(writer: Any) -> float | None:
