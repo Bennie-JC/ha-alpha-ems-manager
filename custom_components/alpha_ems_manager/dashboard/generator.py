@@ -759,7 +759,8 @@ def _six_cell_templates(lang: str) -> tuple[str, str, str]:
     is not in the cell: it sits in the period line (``_six_head``). The days
     cell (own column, not for today) is ``<n> of <m> days`` (``@DAYS@``) when the
     figure covers fewer days than the period (``<scope>_<figure>_days_used`` below
-    ``<scope>_days_total``); full coverage or a missing count leaves it empty.
+    ``<scope>_days_total``) and ``<n> days`` (``@DAYS_FULL@``) when it covers all
+    of them; only a missing count leaves it empty.
     """
     money = _money_expr("v", lang, nbsp=True)
     value = (
@@ -769,8 +770,11 @@ def _six_cell_templates(lang: str) -> tuple[str, str, str]:
     days = (
         "{% set du = state_attr('@E@', '@SCOPE@_@FIGURE@_days_used') %}"
         "{% set dt = state_attr('@E@', '@SCOPE@_days_total') %}"
-        "{{ ('@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string)) "
-        "if (du is number and dt is number and du < dt) else '' }}"
+        "{% if du is number and dt is number %}"
+        "{% if du < dt %}"
+        "{{ '@DAYS@'.replace('{n}', du|string).replace('{m}', dt|string) }}"
+        "{% else %}{{ '@DAYS_FULL@'.replace('{n}', dt|string) }}{% endif %}"
+        "{% endif %}"
     )
     today = (
         "{% set v = state_attr('@E@', 'today_@FIGURE@') %}"
@@ -1103,6 +1107,7 @@ def _six_section(
                 "FIGURE": figure,
                 "NF": t("six_not_final"),
                 "DAYS": t("six_days_of"),
+                "DAYS_FULL": t("six_days_full"),
             }
             row = f"| {t(f'six_{figure}')} | {_fill(template, fill)} |"
             if has_days:
