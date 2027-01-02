@@ -1755,23 +1755,47 @@ def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None
     }
 
 
-def _eur_line(entity: str, attr: str, label: str, t: TitleLookup) -> str:
+def _eur_line(
+    entity: str,
+    attr: str,
+    label: str,
+    t: TitleLookup,
+    minutes_entity: str | None = None,
+    stored: str | None = None,
+    stored_entity: str | None = None,
+) -> str:
     """One ``label: € x,xx (voorlopig)`` line for an open period.
 
-    A value of exactly 0 while ``incomplete_minutes`` is above 0 is not a
-    measurement yet: it shows a dash and a short reason. A missing attribute
-    shows a dash.
+    A value of exactly 0 while ``incomplete_minutes`` (read from
+    ``minutes_entity``, default ``entity``) is above 0 is not a measurement yet:
+    it shows a dash and a short reason. A missing attribute shows a dash. With
+    ``stored`` the line is the sum of ``attr`` and the stored value ``stored``
+    of ``stored_entity`` (a dash when either is missing).
     """
     money = _money_expr("v", t("number_locale"))
     marker = t("six_not_final")
     reason = f"{_DASH} {t('net_return_no_figures')}"
+    minutes = minutes_entity or entity
+    ok = "v is number and v is not boolean"
+    head = f"{{% set v = state_attr('{entity}', '{attr}') %}}"
+    if stored is not None:
+        head += f"{{% set s = state_attr('{stored_entity}', '{stored}') %}}"
+        head += (
+            f"{{% set v = (v + s) if ({ok} and s is number and s is not boolean)"
+            " else none %}"
+        )
     return (
-        f"{{% set v = state_attr('{entity}', '{attr}') %}}"
-        f"{{% set m = state_attr('{entity}', 'incomplete_minutes') %}}"
+        f"{head}"
+        f"{{% set m = state_attr('{minutes}', 'incomplete_minutes') %}}"
         f"{label}: {{{{ ('{reason}' if (v == 0 and m is number and m > 0)"
-        f" else {money} ~ ' {marker}') if (v is number and v is not boolean)"
+        f" else {money} ~ ' {marker}') if ({ok})"
         f" else '{_DASH}' }}}}"
     )
+
+
+#: The figure a top card shares with the six-figure table: read as
+#: ``<scope>_net_return_eur`` from the ``net_return_after_wear`` attributes.
+_NET_RETURN_SHARED_FIGURE = "net_return_eur"
 
 
 def _net_return_card(
@@ -1782,22 +1806,49 @@ def _net_return_card(
     stored_key: str,
     total_key: str,
     sentence_key: str | None = None,
+    *,
+    six_entity: str | None = None,
+    scope: str = "today",
 ) -> dict[str, Any] | None:
-    """Markdown card: cash result, stored value and total of an open period."""
+    """Markdown card: cash result, stored value and total of an open period.
+
+    One source per figure: the cash result is the six-figure ``net_return_eur``
+    of the same scope (``<scope>_net_return_eur`` of ``six_entity``), so the
+    card and the six-figure table show the same number. The stored value
+    (``soc_revaluation_eur`` of the period sensor) is a different definition,
+    a theoretical value and not cash, so it stays its own labelled line; the
+    total is the sum of those two lines. Without ``six_entity`` the cash and
+    total lines are left out.
+    """
     if entity is None:
         return None
-    parts = [
-        f"**{t(title_key)}**",
-        _eur_line(entity, "cash_result_eur", t(cash_key), t),
-        _eur_line(entity, "soc_revaluation_eur", t(stored_key), t),
-        _eur_line(entity, "net_incl_stored_value_eur", t(total_key), t),
-    ]
+    parts = [f"**{t(title_key)}**"]
+    cash_attr = f"{scope}_{_NET_RETURN_SHARED_FIGURE}"
+    if six_entity is not None:
+        parts.append(
+            _eur_line(six_entity, cash_attr, t(cash_key), t, minutes_entity=entity)
+        )
+    parts.append(_eur_line(entity, "soc_revaluation_eur", t(stored_key), t))
+    if six_entity is not None:
+        parts.append(
+            _eur_line(
+                six_entity,
+                cash_attr,
+                t(total_key),
+                t,
+                minutes_entity=entity,
+                stored="soc_revaluation_eur",
+                stored_entity=entity,
+            )
+        )
     if sentence_key is not None:
         parts.append(t(sentence_key))
     return {"type": "markdown", "content": "\n\n".join(parts)}
 
 
-def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+def _net_return_today_card(
+    entity: str | None, t: TitleLookup, six_entity: str | None = None
+) -> dict[str, Any] | None:
     """Net return of the open day, with the cost sentence."""
     return _net_return_card(
         entity,
@@ -1807,14 +1858,18 @@ def _net_return_today_card(entity: str | None, t: TitleLookup) -> dict[str, Any]
         "net_return_today_stored",
         "net_return_today_total",
         "net_return_today_sentence",
+        six_entity=six_entity,
+        scope="today",
     )
 
 
-def _net_return_year_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+def _net_return_year_card(
+    entity: str | None, t: TitleLookup, six_entity: str | None = None
+) -> dict[str, Any] | None:
     """Net return of the open year: a markdown card, not a truncating tile.
 
-    Reads the attributes of the year sensor like the day and month cards (euro
-    notation, full title), so the amounts share one source and one format.
+    The cash result reads the six-figure ``year_net_return_eur`` (euro notation,
+    full title), so the card and the six-figure table share one source.
     """
     return _net_return_card(
         entity,
@@ -1824,10 +1879,14 @@ def _net_return_year_card(entity: str | None, t: TitleLookup) -> dict[str, Any] 
         "net_return_year_stored",
         "net_return_year_total",
         "net_return_year_sentence",
+        six_entity=six_entity,
+        scope="year",
     )
 
 
-def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any] | None:
+def _net_return_month_card(
+    entity: str | None, t: TitleLookup, six_entity: str | None = None
+) -> dict[str, Any] | None:
     """Net return of the open month (no cost sentence: it says 'today')."""
     return _net_return_card(
         entity,
@@ -1836,6 +1895,8 @@ def _net_return_month_card(entity: str | None, t: TitleLookup) -> dict[str, Any]
         "net_return_month_cash",
         "net_return_month_stored",
         "net_return_month_total",
+        six_entity=six_entity,
+        scope="month",
     )
 
 
@@ -2133,10 +2194,11 @@ def build_dashboard(
         )
     )
 
+    six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
     financial = [
-        _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t),
-        _net_return_month_card(e(const.SENSOR_NG_NET_RETURN_MONTH), t),
-        _net_return_year_card(e(const.SENSOR_NG_NET_RETURN_YEAR), t),
+        _net_return_today_card(e(const.SENSOR_NG_NET_RETURN_TODAY), t, six_entity),
+        _net_return_month_card(e(const.SENSOR_NG_NET_RETURN_MONTH), t, six_entity),
+        _net_return_year_card(e(const.SENSOR_NG_NET_RETURN_YEAR), t, six_entity),
     ]
     payback_rows = []
     for key, label, flag in _PAYBACK_ROWS:
@@ -2183,7 +2245,6 @@ def build_dashboard(
         for key, label, flag in _INVESTMENT_CARDS
         if getattr(profile, flag) and (entity := e(key)) is not None
     )
-    six_entity = e(const.SENSOR_NET_RETURN_AFTER_WEAR)
     if six_entity is not None:
         financial.append(_six_figures_card(six_entity, t))
         financial.append(_missing_days_card(six_entity, t))

@@ -760,7 +760,7 @@ views:
       content: '**Net return today**
 
 
-        {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''cash_result_eur'')
+        {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''today_net_return_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_today'', ''incomplete_minutes'')
         %}Measured cash flows: {{ (''– no measured figures yet'' if (v == 0 and m
         is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~
@@ -777,12 +777,15 @@ views:
         }}
 
 
-        {% set v = state_attr(''sensor.alpha_ems_net_return_today'', ''net_incl_stored_value_eur'')
-        %}{% set m = state_attr(''sensor.alpha_ems_net_return_today'', ''incomplete_minutes'')
-        %}Total incl. stored value: {{ (''– no measured figures yet'' if (v == 0 and
-        m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ ''
-        ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v)
-        ~ '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}
+        {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''today_net_return_eur'')
+        %}{% set s = state_attr(''sensor.alpha_ems_net_return_today'', ''soc_revaluation_eur'')
+        %}{% set v = (v + s) if (v is number and v is not boolean and s is number
+        and s is not boolean) else none %}{% set m = state_attr(''sensor.alpha_ems_net_return_today'',
+        ''incomplete_minutes'') %}Total incl. stored value: {{ (''– no measured figures
+        yet'' if (v == 0 and m is number and m > 0) else (((''-'' if v|round(2) <
+        0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is
+        not boolean) else v) ~ '' (provisional)'') if (v is number and v is not boolean)
+        else ''–'' }}
 
 
         Charging for later is a cost today, not a loss.'
@@ -792,7 +795,7 @@ views:
       content: '**Net return this month**
 
 
-        {% set v = state_attr(''sensor.alpha_ems_net_return_this_month'', ''cash_result_eur'')
+        {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_net_return_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_month'', ''incomplete_minutes'')
         %}Measured cash flows: {{ (''– no measured figures yet'' if (v == 0 and m
         is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~
@@ -809,19 +812,22 @@ views:
         }}
 
 
-        {% set v = state_attr(''sensor.alpha_ems_net_return_this_month'', ''net_incl_stored_value_eur'')
-        %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_month'', ''incomplete_minutes'')
-        %}Total incl. stored value: {{ (''– no measured figures yet'' if (v == 0 and
-        m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ ''
-        ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v)
-        ~ '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}'
+        {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''month_net_return_eur'')
+        %}{% set s = state_attr(''sensor.alpha_ems_net_return_this_month'', ''soc_revaluation_eur'')
+        %}{% set v = (v + s) if (v is number and v is not boolean and s is number
+        and s is not boolean) else none %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_month'',
+        ''incomplete_minutes'') %}Total incl. stored value: {{ (''– no measured figures
+        yet'' if (v == 0 and m is number and m > 0) else (((''-'' if v|round(2) <
+        0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is
+        not boolean) else v) ~ '' (provisional)'') if (v is number and v is not boolean)
+        else ''–'' }}'
   - type: grid
     cards:
     - type: markdown
       content: '**Net return this year**
 
 
-        {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''cash_result_eur'')
+        {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_net_return_eur'')
         %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
         %}Measured cash flows: {{ (''– no measured figures yet'' if (v == 0 and m
         is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ '' ~
@@ -838,12 +844,15 @@ views:
         }}
 
 
-        {% set v = state_attr(''sensor.alpha_ems_net_return_this_year'', ''net_incl_stored_value_eur'')
-        %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'', ''incomplete_minutes'')
-        %}Total incl. stored value: {{ (''– no measured figures yet'' if (v == 0 and
-        m is number and m > 0) else (((''-'' if v|round(2) < 0 else '''') ~ ''€ ''
-        ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is not boolean) else v)
-        ~ '' (provisional)'') if (v is number and v is not boolean) else ''–'' }}
+        {% set v = state_attr(''sensor.alpha_ems_net_return_after_wear'', ''year_net_return_eur'')
+        %}{% set s = state_attr(''sensor.alpha_ems_net_return_this_year'', ''soc_revaluation_eur'')
+        %}{% set v = (v + s) if (v is number and v is not boolean and s is number
+        and s is not boolean) else none %}{% set m = state_attr(''sensor.alpha_ems_net_return_this_year'',
+        ''incomplete_minutes'') %}Total incl. stored value: {{ (''– no measured figures
+        yet'' if (v == 0 and m is number and m > 0) else (((''-'' if v|round(2) <
+        0 else '''') ~ ''€ '' ~ ''{:,.2f}''.format(v|abs)) if (v is number and v is
+        not boolean) else v) ~ '' (provisional)'') if (v is number and v is not boolean)
+        else ''–'' }}
 
 
         Year total of the sealed days plus the running day, from the same source as

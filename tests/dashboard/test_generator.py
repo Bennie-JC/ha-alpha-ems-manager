@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "c2a4c52b1afeefad19e3daf0fd927ad3654787bdb103683fb98e43a63dcd840a"
+FULL_HASH = "60c7debe3967a1f33810c22a1bc63b184c43e63842bd7fe5a433224619c2a3a8"
 
 
 class _Entry:
@@ -1204,7 +1204,18 @@ def test_payback_row_dutch_reason_and_unknown_code_fallback():
 
 DAY = "sensor.reg_ng_net_return_today"
 MONTH = "sensor.reg_ng_net_return_month"
-_ATTRS = ("cash_result_eur", "soc_revaluation_eur", "net_incl_stored_value_eur")
+SIX = "sensor.reg_net_return_after_wear"
+_ENT = {"today": DAY, "month": MONTH}
+
+
+def _card_attrs(period, cash, stored, minutes=0, ent=None):
+    """Attributes of one top card: the cash result sits on the six-figure sensor
+    (``<period>_net_return_eur``), the stored value on the period sensor."""
+    ent = ent or _ENT[period]
+    return {
+        SIX: {f"{period}_net_return_eur": cash},
+        ent: {"soc_revaluation_eur": stored, "incomplete_minutes": minutes},
+    }
 
 
 def _net_return_card(language="en", period="today"):
@@ -1229,17 +1240,11 @@ def test_net_return_today_card_shows_cash_stored_and_total():
     card = _net_return_today_card("nl")
     assert "name" not in card
     assert card["content"].startswith("**Nettorendement vandaag**\n\n")
-    for attr in _ATTRS:
-        assert f"state_attr('{DAY}', '{attr}')" in card["content"]
+    assert f"state_attr('{SIX}', 'today_net_return_eur')" in card["content"]
+    assert f"state_attr('{DAY}', 'soc_revaluation_eur')" in card["content"]
+    assert "cash_result_eur" not in card["content"]
     assert "Opladen voor later is een kost vandaag, geen verlies." in card["content"]
-    attrs = {
-        DAY: {
-            "cash_result_eur": -1.749,
-            "soc_revaluation_eur": 2.5425,
-            "net_incl_stored_value_eur": 0.7934,
-            "incomplete_minutes": 0,
-        }
-    }
+    attrs = _card_attrs("today", -1.749, 2.5425)
     text = _render(card["content"], {}, attrs)
     assert "-\u20ac 1,75 (voorlopig)" in text
     assert "\u20ac 2,54 (voorlopig)" in text
@@ -1258,16 +1263,9 @@ def test_net_return_month_card_shows_cash_stored_and_total():
     assert "name" not in card
     assert card["content"].startswith("**Nettorendement deze maand**\n\n")
     assert "vandaag" not in card["content"]
-    for attr in _ATTRS:
-        assert f"state_attr('{MONTH}', '{attr}')" in card["content"]
-    attrs = {
-        MONTH: {
-            "cash_result_eur": 1234.5,
-            "soc_revaluation_eur": -2.5,
-            "net_incl_stored_value_eur": 1232.0,
-            "incomplete_minutes": 0,
-        }
-    }
+    assert f"state_attr('{SIX}', 'month_net_return_eur')" in card["content"]
+    assert f"state_attr('{MONTH}', 'soc_revaluation_eur')" in card["content"]
+    attrs = _card_attrs("month", 1234.5, -2.5)
     text = _render(card["content"], {}, attrs)
     assert "Gemeten geldstromen: \u20ac 1.234,50 (voorlopig)" in text
     assert "Waarde van de batterijlading: -\u20ac 2,50 (voorlopig)" in text
@@ -1279,8 +1277,7 @@ _PERIODS = pytest.param("today", id="day"), pytest.param("month", id="month")
 
 @pytest.mark.parametrize("period", _PERIODS)
 def test_net_return_card_real_zero_shows_provisional_zero(period):
-    ent = DAY if period == "today" else MONTH
-    attrs = {ent: dict.fromkeys(_ATTRS, 0.0) | {"incomplete_minutes": 0}}
+    attrs = _card_attrs(period, 0.0, 0.0)
     text = _render(_net_return_card("nl", period)["content"], {}, attrs)
     assert text.count("\u20ac 0,00 (voorlopig)") == 3
     assert "nog geen gemeten cijfers" not in text
@@ -1288,8 +1285,7 @@ def test_net_return_card_real_zero_shows_provisional_zero(period):
 
 @pytest.mark.parametrize("period", _PERIODS)
 def test_net_return_card_zero_with_incomplete_minutes_shows_dash_and_reason(period):
-    ent = DAY if period == "today" else MONTH
-    attrs = {ent: dict.fromkeys(_ATTRS, 0) | {"incomplete_minutes": 15}}
+    attrs = _card_attrs(period, 0, 0, 15)
     text = _render(_net_return_card("nl", period)["content"], {}, attrs)
     assert text.count("\u2013 nog geen gemeten cijfers") == 3
     assert "\u20ac" not in text
@@ -1303,11 +1299,12 @@ def test_net_return_card_unknown_shows_dash(period):
 
 
 def test_net_return_cards_render_nl_and_en():
-    nl = dict.fromkeys(_ATTRS, 1.5) | {"incomplete_minutes": 0}
-    for period, ent in (("today", DAY), ("month", MONTH)):
-        text = _render(_net_return_card("nl", period)["content"], {}, {ent: nl})
-        assert "\u20ac 1,50 (voorlopig)" in text
-        text = _render(_net_return_card("en", period)["content"], {}, {ent: nl})
+    for period in ("today", "month"):
+        attrs = _card_attrs(period, 0.75, 0.75)
+        text = _render(_net_return_card("nl", period)["content"], {}, attrs)
+        assert text.count("\u20ac 1,50 (voorlopig)") == 1
+        assert text.count("\u20ac 0,75 (voorlopig)") == 2
+        text = _render(_net_return_card("en", period)["content"], {}, attrs)
         assert "\u20ac 1.50 (provisional)" in text
 
 
@@ -1330,8 +1327,8 @@ def test_financial_view_has_day_and_year_markdown_cards_and_no_statistic_card():
     ]
     assert len(day) == 1 and len(year) == 1
     assert "net_return_today_sentence" not in str(day)
-    for attr in _ATTRS:
-        assert f"state_attr('{YEAR}', '{attr}')" in year[0]["content"]
+    assert f"state_attr('{SIX}', 'year_net_return_eur')" in year[0]["content"]
+    assert f"state_attr('{YEAR}', 'soc_revaluation_eur')" in year[0]["content"]
 
 
 @pytest.mark.parametrize(
@@ -1346,14 +1343,7 @@ def test_year_net_return_card_shows_full_title_and_euro_notation(
 ):
     card = _net_return_card(language, "year")
     assert card["type"] == "markdown"
-    attrs = {
-        YEAR: {
-            "cash_result_eur": -1.57,
-            "soc_revaluation_eur": 0.0,
-            "net_incl_stored_value_eur": -1.57,
-            "incomplete_minutes": 0,
-        }
-    }
+    attrs = _card_attrs("year", -1.57, 0.0, ent=YEAR)
     text = _render(card["content"], {}, attrs)
     assert text.startswith(f"**{title}**")
     assert amount in text
@@ -1361,16 +1351,16 @@ def test_year_net_return_card_shows_full_title_and_euro_notation(
 
 
 def test_year_and_day_cards_show_the_same_amount_for_equal_attributes():
-    values = {
-        "cash_result_eur": -1.55,
-        "soc_revaluation_eur": 0.0,
-        "net_incl_stored_value_eur": -1.55,
-        "incomplete_minutes": 0,
-    }
     for language in ("nl", "en"):
-        day = _render(_net_return_card(language, "today")["content"], {}, {DAY: values})
+        day = _render(
+            _net_return_card(language, "today")["content"],
+            {},
+            _card_attrs("today", -1.55, 0.0),
+        )
         year = _render(
-            _net_return_card(language, "year")["content"], {}, {YEAR: values}
+            _net_return_card(language, "year")["content"],
+            {},
+            _card_attrs("year", -1.55, 0.0, ent=YEAR),
         )
         day_lines = [ln.split(": ", 1)[1] for ln in day.splitlines() if ": " in ln][:3]
         year_lines = [ln.split(": ", 1)[1] for ln in year.splitlines() if ": " in ln][
