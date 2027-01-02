@@ -1586,7 +1586,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     ``boiler_infeasible``; ``reason`` stays ``solver_failed``).
     ``dropped_devices``/``dropped_reasons`` list every device (boiler, airco, ev)
     removed by the retry ladder, empty when none. The numeric fields are
-    ``None`` unless planned.
+    ``None`` unless planned. ``comfort`` is filled only for ``zero_rows``:
+    the soft comfort penalty and comfort target of the last solve;
+    ``slack_per_quarter`` stays ``None`` because the summary stores no slack.
     """
     state = boiler_planning_state(coordinator, entry_options(coordinator))
     runner = getattr(coordinator, "ems_shadow", None)
@@ -1623,6 +1625,15 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "first_quarter": summary.get("first_quarter") if planned else None,
         "last_quarter": summary.get("last_quarter") if planned else None,
         "planned_kwh": summary.get("planned_kwh") if planned else None,
+        "comfort": (
+            {
+                "comfort_penalty_eur_per_c": summary.get("comfort_penalty_eur_per_c"),
+                "t_comfort_c": summary.get("t_comfort_c"),
+                "slack_per_quarter": summary.get("comfort_slack"),
+            }
+            if reason == "zero_rows"
+            else None
+        ),
         "solver_status": summary.get("solver_status"),
         "boiler_dropped": summary.get("boiler_dropped") is True,
         "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
