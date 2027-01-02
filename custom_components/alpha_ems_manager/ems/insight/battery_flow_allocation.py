@@ -53,6 +53,9 @@ REASON_UNKNOWN_FLOW = "unknown_flow"
 REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
 REASON_SOC_UNVERIFIED = "soc_unverified"
 REASON_NOT_FED = "not_fed"
+#: Measured charge plus discharge of the quarter is at or below
+#: ``idle_noise_kwh`` (const ``BATTERY_IDLE_QUARTER_NOISE_KWH``): export is recorded as 0, not unknown.
+REASON_IDLE_NOISE = "idle_noise"
 #: Counter-delta fill: no usable counter for that direction / the counter
 #: samples do not reach the quarter end yet (a later pass may complete it).
 REASON_COUNTER_UNAVAILABLE = "counter_unavailable"
@@ -147,6 +150,7 @@ def build_allocation_record(
     counter_charge_kwh: float | None = None,
     counter_discharge_kwh: float | None = None,
     source: str = SOURCE_METER,
+    idle_noise_kwh: float | None = None,
 ) -> dict:
     """Return the allocation record of one closed quarter (no side effects).
 
@@ -160,6 +164,9 @@ def build_allocation_record(
     ``source`` says where the register figures come from (``meter`` or
     ``counter_delta``); ``counter_charge_kwh`` and ``counter_discharge_kwh`` are
     the raw counter estimates of the quarter (``None`` when not estimated).
+    ``idle_noise_kwh`` (passed by the caller, this module stays free of const)
+    is the charge-plus-discharge ceiling of an idle quarter: at or below it an
+    unknown export is recorded as 0 with ``idle_noise``; ``None`` disables it.
     """
     reasons: list[str] = []
 
@@ -196,6 +203,17 @@ def build_allocation_record(
     export = None
     if _ok(export_kwh):
         export = _r(export_kwh)
+    elif (
+        idle_noise_kwh is not None
+        and _ok(charge_dc_kwh)
+        and _ok(discharge_dc_kwh)
+        and float(charge_dc_kwh) + float(discharge_dc_kwh) <= idle_noise_kwh + _EPS
+    ):
+        # Noise-level flow: the battery cannot have exported a measurable amount.
+        export = 0.0
+        to_grid = 0.0
+        to_house = discharge
+        reasons.append(REASON_IDLE_NOISE)
     else:
         reasons.append(REASON_UNKNOWN_EXPORT)
 

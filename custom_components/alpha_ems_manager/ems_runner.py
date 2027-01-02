@@ -48,6 +48,7 @@ from .const import (
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
+    BATTERY_IDLE_QUARTER_NOISE_KWH,
     BOILER_ABOVE_BAND_MIN_CONFIDENCE,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
@@ -6965,6 +6966,7 @@ class ShadowRunner:
                 soc_end_kwh=soc_end_kwh if measured is not None else None,
                 soc_start_source=soc_start_source,
                 soc_end_source=soc_end_source,
+                idle_noise_kwh=BATTERY_IDLE_QUARTER_NOISE_KWH,
             )
             if measured is None:
                 record["reason"] = reason
@@ -7126,6 +7128,7 @@ class ShadowRunner:
             counter_charge_kwh=charge,
             counter_discharge_kwh=discharge,
             source=SOURCE_COUNTER_DELTA,
+            idle_noise_kwh=BATTERY_IDLE_QUARTER_NOISE_KWH,
         )
         extra = _fill_reasons(fill)
         if extra:

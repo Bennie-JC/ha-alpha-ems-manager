@@ -961,3 +961,22 @@ def test_discharge_gap_identity_and_unreferenced() -> None:  # AC-6
         - block["discharge_energy_overbooked_kwh"]
         + block["discharge_energy_gap_unreferenced_kwh"]
     ) == pytest.approx(gap)
+
+
+def test_idle_noise_entry_is_not_counted_as_reason_missing() -> None:  # AC-5
+    base = {
+        "schema": "battery_flow_allocation_v1",
+        "grid_charge_kwh": 0.01,
+        "pv_charge_kwh": 0.0,
+        "battery_to_grid_kwh": 0.0,
+        "battery_to_house_kwh": 0.01,
+    }
+    data = {
+        "2027-03-12": {
+            "10:00": {**base, "loss_dc_kwh": None, "reason": "idle_noise"},
+            "10:15": {**base, "loss_dc_kwh": 0.0, "reason": None},
+        }
+    }
+    block = _block(data)
+    assert block["loss_unrecorded_reasons"]["idle_noise"] == 1
+    assert "reason_missing" not in block["loss_unrecorded_reasons"]
