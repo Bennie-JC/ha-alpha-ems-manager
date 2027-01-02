@@ -95,6 +95,8 @@ def test_error_card_exits_nonzero_and_is_listed(monkeypatch, tmp_path, capsys) -
         "error_cards": ["Custom element missing"],
         "bad_texts": [],
         "console_errors": [],
+        "overflow": [],
+        "width": 0,
     }
 
 
@@ -396,3 +398,116 @@ def test_a_page_with_the_text_fails_the_report() -> None:
     report = browser.build_report([browser.PageResult("0", "nl"), page])
     assert browser.exit_code(report) == 1
     assert report["failing"][0]["bad_texts"] == ["Entiteit niet gevonden"]
+
+
+class _FakePage:
+    def __init__(self, log: list, overflow: list[str]) -> None:
+        self.log, self.overflow, self.width = log, overflow, 0
+
+    def on(self, *_a) -> None:
+        pass
+
+    def set_viewport_size(self, size: dict) -> None:
+        self.width = size["width"]
+
+    def goto(self, url: str) -> None:
+        self.log.append(("goto", url, self.width))
+
+    def wait_for_selector(self, *_a) -> None:
+        pass
+
+    def wait_for_load_state(self, *_a, **_k) -> None:
+        pass
+
+    def wait_for_timeout(self, *_a) -> None:
+        pass
+
+    def evaluate(self, script: str, *_a):
+        if script == browser.COLLECT_JS:
+            return {"cards": [], "texts": []}
+        if script == browser.OVERFLOW_JS:
+            return self.overflow if self.width == 390 else []
+        return "text"
+
+    def screenshot(self, path: str, full_page: bool) -> None:
+        self.log.append(("shot", Path(path).name, self.width))
+
+    def close(self) -> None:
+        pass
+
+
+def _run_fake_browser(monkeypatch, tmp_path, overflow: list[str]):
+    import sys
+    import types
+
+    log: list = []
+
+    class Context:
+        def add_init_script(self, *_a) -> None:
+            pass
+
+        def new_page(self):
+            return _FakePage(log, overflow)
+
+        def close(self) -> None:
+            pass
+
+    class Browser:
+        def new_context(self, **_k):
+            return Context()
+
+        def close(self) -> None:
+            pass
+
+    class PW:
+        chromium = types.SimpleNamespace(launch=lambda: Browser())
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a) -> None:
+            pass
+
+    pkg = types.ModuleType("playwright")
+    api = types.ModuleType("playwright.sync_api")
+    api.sync_playwright = lambda: PW()
+    monkeypatch.setitem(sys.modules, "playwright", pkg)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+    results = browser.check_views(
+        "http://ha", "tok", ["overview", "financial"], tmp_path, "ems",
+        lambda *_a: None, scenario="s",
+    )  # fmt: skip
+    return results, log
+
+
+def test_financial_view_is_shot_at_two_widths_in_both_languages(
+    monkeypatch, tmp_path
+) -> None:
+    results, log = _run_fake_browser(monkeypatch, tmp_path, [])
+    report = browser.build_report(results)
+    financial = sorted(
+        p for p in report["screenshots"] if "-financial-" in Path(p).name
+    )
+    assert [Path(p).name for p in financial] == [
+        "s-ems-financial-en-w1440.png",
+        "s-ems-financial-en-w390.png",
+        "s-ems-financial-nl-w1440.png",
+        "s-ems-financial-nl-w390.png",
+    ]
+    shots = {(n, w) for kind, n, w in log if kind == "shot"}
+    assert ("s-ems-financial-en-w390.png", 390) in shots
+    assert ("s-ems-financial-nl-w1440.png", 1440) in shots
+    assert ("s-ems-overview-en.png", 1400) in shots
+    assert report["ok"] is True
+
+
+def test_horizontal_overflow_in_financial_view_fails_and_names_the_element(
+    monkeypatch, tmp_path
+) -> None:
+    results, _ = _run_fake_browser(
+        monkeypatch, tmp_path, ["div.wide (scrollWidth 500)"]
+    )
+    report = browser.build_report(results)
+    assert report["ok"] is False
+    assert {(f["view"], f["width"]) for f in report["failing"]} == {("financial", 390)}
+    assert report["failing"][0]["overflow"] == ["div.wide (scrollWidth 500)"]
