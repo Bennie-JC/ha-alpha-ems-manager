@@ -310,7 +310,7 @@ def test_rendered_amounts_never_hold_a_plain_space_after_the_euro(lang: str) -> 
         assert "€ " not in out
 
 
-def test_days_note_sits_in_its_own_column_only_when_partial() -> None:
+def test_days_note_sits_in_its_own_column() -> None:
     attrs = {"month_net_return_eur": 20.7, "month_days_total": 131}
     attrs["month_net_return_eur_days_used"] = 17
     rows = [
@@ -327,7 +327,7 @@ def test_days_note_sits_in_its_own_column_only_when_partial() -> None:
         for r in _table_rows(_render_section("nl", 0, attrs))
         if r.startswith("| Nettorendement")
     ]
-    assert _cells(full[2])[2] == ""
+    assert _cells(full[2])[2] == "131 dagen"
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
