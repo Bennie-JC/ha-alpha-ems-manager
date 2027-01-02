@@ -94,6 +94,7 @@ from .const import (
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_REQUIRE_EXIT_CHECKS,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_EV_WRITE_WITHOUT_READBACK,
     CONF_GRID_CONNECTION_A_PER_PHASE,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_PERMIT_BOILER,
@@ -618,6 +619,7 @@ from .ems_plan_view import (
     planned_grid_flows,
 )
 from .ev_adapter import (
+    READBACK_UNAVAILABLE,
     EvAdapterState,
     async_write_ev,
     ev_capabilities,
@@ -4401,6 +4403,18 @@ def _ev_limit_now(coordinator: Any) -> float | None:
         if limit is not None:
             return limit
     return None
+
+
+def _ev_readback_none(coordinator: Any) -> bool:
+    """True when no limit read-back source is configured and none yields a limit."""
+    try:
+        options = ev_options(coordinator)
+        configured = options.get(CONF_EV_LIMIT_READBACK_ENTITY)
+        if isinstance(configured, str) and configured:
+            return False
+        return _ev_limit_now(coordinator) is None
+    except Exception:
+        return False
 
 
 async def _read_ev_limit(coordinator: Any) -> float | None:
@@ -8330,9 +8344,15 @@ class ShadowRunner:
         if shadow is None:
             return
         held = self._ev_session_note(datetime.now(UTC))
-        if not ev_write_allowed(
-            ev_options(coordinator), self._ev_readback(coordinator)
+        readback = self._ev_readback(coordinator)
+        if (
+            readback == READBACK_UNAVAILABLE
+            and ev_options(coordinator).get(CONF_EV_WRITE_WITHOUT_READBACK) is True
+            and _ev_readback_none(coordinator)
         ):
+            # Opt-in: a charger without any read-back source is written blind.
+            readback = None
+        if not ev_write_allowed(ev_options(coordinator), readback):
             self._note_would_write(coordinator, "ev", shadow.would_write)
             self.ev_write.last_result = WriteResult(SKIPPED, "ev_shadow")
             self._ev_planned_release_reset()
@@ -8574,6 +8594,7 @@ class ShadowRunner:
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=now,
                 manual=True,
+                readback_none=_ev_readback_none(coordinator),
             )
         except Exception:
             _LOGGER.debug("EV manual write failed", exc_info=True)
@@ -8651,6 +8672,7 @@ class ShadowRunner:
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=datetime.now(UTC),
                 exit_blocker=self._ev_exit_blocker(coordinator, options),
+                readback_none=_ev_readback_none(coordinator),
             )
         except Exception:
             _LOGGER.debug("EV write failed", exc_info=True)
@@ -10845,6 +10867,7 @@ async def async_clear_ev_limit_on_unload(coordinator: Any) -> None:
                 owner_state=owner_state if isinstance(owner_state, str) else None,
                 read_limit=lambda: _read_ev_limit(coordinator),
                 now=now,
+                readback_none=_ev_readback_none(coordinator),
             )
             if before != (state.last_written, state.written_at):
                 await runner._persist_ev_write(coordinator)

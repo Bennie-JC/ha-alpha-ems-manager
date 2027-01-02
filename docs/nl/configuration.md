@@ -142,6 +142,17 @@ eerst [Solcast](solar.md).
 
 ---
 
+### Schrijven zonder uitlezing (optioneel)
+
+`ev_write_without_readback`
+**Wat is dit?** Standaard uit. Alleen voor een lader zonder uitleesentiteit voor de laderlimiet
+(`ev_limit_readback_entity` leeg en geen limiet in de attributen van de laderentiteit). Staat de optie
+aan en de EV-fase op `live`, dan geldt een limietwrite als gelukt zodra de service-aanroep slaagt.
+De write wordt dan niet teruggelezen en niet gecontroleerd; de diagnostiek toont `readback: none`.
+
+**Uit laten?** Dan blijven live EV-writes zonder uitleesbron geblokkeerd. Een geschreven
+laderlimiet valt na zijn time to live vanzelf terug.
+
 ## Stap 2: Battery
 
 ### Battery state of charge

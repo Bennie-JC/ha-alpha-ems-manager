@@ -493,3 +493,50 @@ def test_4434_ac4_flip_to_trial_while_active_makes_no_stop_write(monkeypatch):
     assert runner._ev_manual_active is False
     assert runner._ev_manual_stop_pending is False
     assert runner.ev_takeover_failure == "mode_trial"
+
+
+# -- no read-back source at all (#5735): the manual path needs no option -------
+
+
+def _blind_setup(monkeypatch, status="awaiting_authorization"):
+    from custom_components.alpha_ems_manager import easee_write
+
+    from .test_ev_write_site import TRACKER, _nosource_coordinator, _nosource_options
+
+    monkeypatch.setattr(easee_write, "read_easee_status", lambda h, o: status)
+    opts = _nosource_options(permit_ev=True, ev_max_current_a=16)
+    opts.pop("ev_control_stage")  # shadow: the manual path does not need live
+    coord = _nosource_coordinator(opts)
+    assert TRACKER in opts.values()
+    coord.ev_charge_now = True
+    monkeypatch.setattr(
+        ems_runner, "read_ev_state", lambda *a, **k: SimpleNamespace(connected=True)
+    )
+    return coord, ems_runner.ShadowRunner()
+
+
+def test_blind_charge_now_sends_one_start_then_one_16a_limit(monkeypatch):
+    coord, runner = _blind_setup(monkeypatch)
+    _cycle(runner, coord)
+    calls = _calls(coord)
+    assert [c.args[1] for c in calls] == ["action_command", "set_charger_dynamic_limit"]
+    assert calls[0].args[2]["action_command"] == "start"
+    assert calls[1].args[2]["current"] == 16.0
+    assert calls[1].args[2]["time_to_live"] == 30
+    assert runner.ev_write.last_result.status == "written"
+    assert runner.ev_write.readback_none is True
+    assert runner.ev_write.readback_matches_write is None
+    assert runner.ev_write.last_written == 16.0
+    assert runner.ev_takeover_failure is None
+
+
+def test_blind_charge_now_renews_after_half_the_ttl(monkeypatch):
+    coord, runner = _blind_setup(monkeypatch, status="charging")
+    _cycle(runner, coord)
+    _cycle(runner, coord)
+    assert len(_calls(coord)) == 1
+    runner.ev_write.written_at = NOW - timedelta(
+        minutes=EV_WRITE_TIME_TO_LIVE_MINUTES * 0.6
+    )
+    _cycle(runner, coord)
+    assert len(_calls(coord)) == 2 and _calls(coord)[1].args[2]["current"] == 16.0

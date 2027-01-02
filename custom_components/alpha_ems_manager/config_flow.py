@@ -151,6 +151,7 @@ from .const import (
     CONF_EV_SHADOW_JOINT_ENABLED,
     CONF_EV_SOC_AGE_ENTITY,
     CONF_EV_SOC_MAX_AGE_MIN,
+    CONF_EV_WRITE_WITHOUT_READBACK,
     CONF_EVENING_HOLD_PROBE,
     CONF_EXECUTION_CARRY_WITHIN_SOC_STEP,
     CONF_EXECUTION_HOLD_AFTER_CHARGE_STOP,
@@ -324,6 +325,7 @@ from .const import (
     DEFAULT_EV_REQUIRE_EXIT_CHECKS,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EV_SHADOW_JOINT_ENABLED,
+    DEFAULT_EV_WRITE_WITHOUT_READBACK,
     DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
@@ -1500,6 +1502,12 @@ def _ev_schema(
                 CONF_EV_HOLD_WHEN_IDLE_ENABLED,
                 default=current(
                     CONF_EV_HOLD_WHEN_IDLE_ENABLED, DEFAULT_EV_HOLD_WHEN_IDLE_ENABLED
+                ),
+            ): selector.BooleanSelector(),
+            vol.Required(
+                CONF_EV_WRITE_WITHOUT_READBACK,
+                default=current(
+                    CONF_EV_WRITE_WITHOUT_READBACK, DEFAULT_EV_WRITE_WITHOUT_READBACK
                 ),
             ): selector.BooleanSelector(),
             vol.Required(
