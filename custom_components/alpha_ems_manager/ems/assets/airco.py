@@ -98,6 +98,8 @@ class AircoLoad:
     # temperature at the end of that step; the start state uses step 0's band.
     t_min_by_step: tuple[float, ...] | None = None
     t_max_by_step: tuple[float, ...] | None = None
+    # Optional room this unit serves (per-room planning); None for a single unit.
+    room_id: str | None = None
     spec: LoadSpec = field(init=False)
     cop_heat: tuple[float, ...] = field(init=False)
     cop_cool: tuple[float, ...] = field(init=False)

@@ -164,6 +164,7 @@ from .easee_write import (
     async_write_ev_limit,
     record_shadow_readback,
 )
+from .ems.assets.airco import AircoLoad
 from .ems.assets.boiler_buffer import (
     WATER_KWH_PER_L_K,
     BoilerBufferLoad,
@@ -4665,6 +4666,79 @@ def _planned_boiler(inputs: Any) -> Any:
     return None
 
 
+@dataclass(frozen=True)
+class _AircoView:
+    """What the airco writer needs of one airco, whatever the inputs shape."""
+
+    room_id: str | None
+    name: str
+    t_out_c: tuple[float, ...]
+    start_temp_c: float
+    heat_allowed: bool
+    cool_allowed: bool
+
+
+def _stub_airco_view(airco: Any, room_id: str | None, name: str) -> _AircoView | None:
+    """View of a stub ``airco`` input (thresholds on the object itself)."""
+    t_out = tuple(getattr(airco, "t_out_c", None) or ())
+    if airco is None or not t_out:
+        return None
+    return _AircoView(
+        room_id,
+        name,
+        t_out,
+        airco.start_temp_c,
+        t_out[0] < airco.heat_below_c,
+        t_out[0] > airco.cool_above_c,
+    )
+
+
+def _load_airco_view(load: AircoLoad) -> _AircoView:
+    """View of a planned ``AircoLoad``; step 0 gates as the bridge built them."""
+    heat = load.heat_allowed
+    cool = load.cool_allowed
+    return _AircoView(
+        load.room_id,
+        load.name,
+        tuple(load.t_out_c),
+        load.start_temp_c,
+        True if heat is None else bool(heat[0]),
+        True if cool is None else bool(cool[0]),
+    )
+
+
+def _planned_aircos(inputs: Any) -> tuple[_AircoView, ...]:
+    """The aircos of this cycle, first the single one, then per room.
+
+    A real ``PlannerInputs`` has no ``airco``, ``aircos`` or ``airco_room_ids``
+    field; the planned ``AircoLoad`` items (with their ``room_id``) sit in
+    ``inputs.problem.loads``. Stub inputs that carry those attributes win.
+    """
+    views: list[_AircoView] = []
+    single = _stub_airco_view(getattr(inputs, "airco", None), None, "airco")
+    if single is not None:
+        views.append(single)
+    ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
+    units = tuple(getattr(inputs, "aircos", ()) or ())
+    if ids and len(units) == len(ids):
+        for rid, name in airco_load_names(ids).items():
+            view = _stub_airco_view(units[ids.index(rid)], rid, name)
+            if view is not None:
+                views.append(view)
+    if views:
+        return tuple(views)
+    loads = getattr(getattr(inputs, "problem", None), "loads", None) or ()
+    return tuple(_load_airco_view(x) for x in loads if isinstance(x, AircoLoad))
+
+
+def _planned_room_names(inputs: Any) -> dict[str, str]:
+    """Room id -> LP load name of this cycle (stub ids, else the loads)."""
+    ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
+    if ids:
+        return airco_load_names(ids)
+    return {v.room_id: v.name for v in _planned_aircos(inputs) if v.room_id}
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -8534,15 +8608,12 @@ class ShadowRunner:
         are read (``airco_room_ids`` maps room to load name); without it the
         first airco load, as before.
         """
-        airco = getattr(inputs, "airco", None)
-        name = "airco"
-        if room_id is not None:
-            ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
-            units = tuple(getattr(inputs, "aircos", ()) or ())
-            if room_id not in ids or len(units) != len(ids):
-                return None
-            name = airco_load_names(ids)[room_id]
-            airco = units[ids.index(room_id)]
+        views = _planned_aircos(inputs)
+        if room_id is None:
+            airco = views[0] if views else None
+        else:
+            airco = next((v for v in views if v.room_id == room_id), None)
+        name = airco.name if airco is not None else "airco"
         plan = getattr(outcome, "plan", None)
         loads = getattr(plan, "loads", None)
         t_out = getattr(airco, "t_out_c", None)
@@ -8555,8 +8626,8 @@ class ShadowRunner:
             or not len(loads[name])
         ):
             return None
-        heat_allowed = t_out[0] < airco.heat_below_c
-        cool_allowed = t_out[0] > airco.cool_above_c
+        heat_allowed = airco.heat_allowed
+        cool_allowed = airco.cool_allowed
         kw = float(loads[name][0])
         intent = airco_intent(
             kw if heat_allowed else 0.0,
@@ -8610,13 +8681,12 @@ class ShadowRunner:
         """Executed airco kW of this quarter per room from the fresh plan."""
         plan = getattr(outcome, "plan", None)
         loads = getattr(plan, "loads", None)
-        ids = tuple(getattr(inputs, "airco_room_ids", ()) or ())
         if getattr(outcome, "status", None) != STATUS_OK or not isinstance(
             loads, Mapping
         ):
             return {}
         out: dict[str, float] = {}
-        for room_id, name in airco_load_names(ids).items():
+        for room_id, name in _planned_room_names(inputs).items():
             series = loads.get(name)
             if series is not None and len(series):
                 kw = float(series[0])
@@ -8676,9 +8746,10 @@ class ShadowRunner:
         """
         before = self._airco_marks()
         try:
-            airco = getattr(inputs, "airco", None)
-            if airco is None:
+            views = _planned_aircos(inputs)
+            if not views:
                 return
+            airco = views[0]
             intent = self._airco_intent_for(now, outcome, inputs)
             self._note_would_write(
                 coordinator,
