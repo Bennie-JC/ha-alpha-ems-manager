@@ -124,6 +124,7 @@ async def test_diagnostics_report_every_documented_section(
         "write_feasibility",
         # Old against new hold-gate rule per decision and day (#5026).
         "hold_gate_comparison",
+        "hold_amounts",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
