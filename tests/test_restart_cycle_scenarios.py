@@ -11,6 +11,8 @@ from scripts.restart_cycle.result import RestartResult
 from scripts.restart_cycle.versions import Completed, RestartCycleError
 
 V = "1.0.0-beta.63"
+#: The real pre-restart wait; the autouse fixture below stubs the module attribute.
+_REAL_WAIT_FOR_PLAN_WINDOW = scenarios.wait_for_plan_window
 #: How the released const.py spells it (beta.63 and beta.64 both say 8).
 OLD_CONST = "CONFIG_ENTRY_VERSION: Final = 2\nCONFIG_ENTRY_MINOR_VERSION: Final = 8\n"
 
@@ -19,6 +21,12 @@ OLD_CONST = "CONFIG_ENTRY_VERSION: Final = 2\nCONFIG_ENTRY_MINOR_VERSION: Final 
 def _no_real_core(monkeypatch):
     """The scenario tests have no Home Assistant: the six checks are stubbed."""
     monkeypatch.setattr(scenarios, "post_restart_checks", lambda *a: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_plan_window_wait(monkeypatch):
+    """No wall clock here: the pre-restart wait is stubbed (tested on its own)."""
+    monkeypatch.setattr(scenarios, "wait_for_plan_window", lambda: 0.0)
 
 
 class FakeGit:
@@ -206,6 +214,105 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
     assert result.ok and result.checks[-1].name == "integration_loaded"
     # The second venv shares the session's workdir (logs, cleanup), no new temp dir.
     assert venvs == [session.workdir / "venv-2026.2.3"]
+
+
+# == the restart starts where its plan check fits in one quarter ================
+
+_QUARTER = "2027-01-02T11:45:00+00:00"
+
+
+def _at(seconds_into_quarter: float):
+    from datetime import datetime, timedelta
+
+    return datetime.fromisoformat(_QUARTER) + timedelta(seconds=seconds_into_quarter)
+
+
+@pytest.mark.parametrize(
+    ("elapsed", "wait"),
+    [
+        (0.0, 130.0),  # on the boundary: the lookback still lies ahead
+        (5.0, 125.0),  # the quarter tick
+        (120.0, 10.0),  # the last second of the admission lookback
+        (130.0, 0.0),
+        (300.0, 0.0),
+        (575.0, 0.0),
+        (576.0, 454.0),  # the check would run into the next boundary
+        (875.0, 155.0),  # nightly 53292072457: the drive began about here
+    ],
+)
+def test_restart_wait_puts_the_start_inside_the_plan_window(elapsed, wait):
+    assert scenarios.restart_wait_seconds(_at(elapsed)) == pytest.approx(wait)
+    start = (elapsed + wait) % scenarios.QUARTER_S
+    assert scenarios.RESTART_EARLIEST_S <= start <= scenarios.RESTART_LATEST_S
+
+
+def test_plan_window_skips_the_boundary_lookback_and_fits_the_check():
+    from custom_components.alpha_ems_manager.const import (
+        PLAN_ADMISSION_LOOKBACK_SECONDS,
+    )
+
+    # After the lookback (and the quarter tick at second 5), no refresh of the
+    # restarted core can fix the schedule of the quarter.
+    assert scenarios.RESTART_EARLIEST_S > PLAN_ADMISSION_LOOKBACK_SECONDS + 5
+    # The plan check's nudges, plus two intervals for the settle, end before the
+    # next boundary; the window is never empty.
+    check_s = checks.PLAN_CYCLE_BOUND * drive.NUDGE_INTERVAL_S
+    settle_s = 2 * drive.NUDGE_INTERVAL_S
+    assert scenarios.RESTART_LATEST_S + check_s + settle_s <= scenarios.QUARTER_S
+    assert scenarios.RESTART_EARLIEST_S < scenarios.RESTART_LATEST_S
+
+
+def test_wait_for_plan_window_sleeps_the_computed_time():
+    sleeps = []
+    waited = _REAL_WAIT_FOR_PLAN_WINDOW(now=lambda: _at(875.0), sleep=sleeps.append)
+    assert waited == pytest.approx(155.0) and sleeps == [pytest.approx(155.0)]
+    sleeps.clear()
+    assert _REAL_WAIT_FOR_PLAN_WINDOW(lambda: _at(300.0), sleeps.append) == 0.0
+    assert sleeps == []
+
+
+def test_core_update_waits_for_the_plan_window_right_before_the_second_start(
+    tmp_path, monkeypatch
+):
+    log = []
+    session = FakeSession(log, tmp_path)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(
+        scenarios.boot,
+        "ensure_venv",
+        lambda venv, py, ver: log.append(("venv", ver)) or f"venv-{ver}",
+    )
+    monkeypatch.setattr(scenarios, "wait_first_boot_saved", lambda r, c, **kw: True)
+    monkeypatch.setattr(
+        scenarios, "wait_for_plan_window", lambda: log.append(("window", None))
+    )
+    args = argparse.Namespace(
+        workdir=None, python="p", timeout=1, ha_version="2", ha_from_version="1"
+    )
+    scenarios.core_update(RestartResult("core-update", "2", "1"), args)
+    # After the core swap (which can take minutes), not before it.
+    assert [k for k, _ in log] == ["start", "stop", "venv", "window", "start", "stop"]
+
+
+def test_restart_waits_for_the_plan_window_after_the_overlay(tmp_path, monkeypatch):
+    old = tmp_path / "tmp" / "custom_components" / "alpha_ems_manager"
+    old.mkdir(parents=True)
+    (old / "const.py").write_text(OLD_CONST)
+    log = []
+    session = FakeSession(log, tmp_path / "cfg")
+    monkeypatch.setattr(versions, "extract_release", lambda v: old)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(scenarios, "wait_first_boot_saved", lambda r, c, **kw: True)
+    monkeypatch.setattr(
+        scenarios.seed, "copy_integration", lambda cfg: log.append(("overlay", 0))
+    )
+    monkeypatch.setattr(
+        scenarios, "wait_for_plan_window", lambda: log.append(("window", None))
+    )
+    args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
+    scenarios.SCENARIOS["upgrade-beta64"].run(RestartResult("u", "1", "1"), args)
+    order = [k for k, _ in log]
+    assert order == ["start", "stop", "overlay", "window", "start", "stop"]
 
 
 def test_core_update_with_equal_versions_fails(tmp_path):
@@ -591,9 +698,13 @@ def _planned_charge_run(tmp_path, monkeypatch, *, problems, start_in_s=90.0):
 def test_planned_charge_restarts_just_before_the_charge_and_waits_for_a_write(
     tmp_path, monkeypatch
 ):
+    windows = []
+    monkeypatch.setattr(scenarios, "wait_for_plan_window", lambda: windows.append(1))
     result, log, sleeps, drives, prepared = _planned_charge_run(
         tmp_path, monkeypatch, problems=[]
     )
+    # Timed against its own trough: the plan-window wait would move the stop.
+    assert windows == []
     assert prepared == {"charge_ahead": True}
     # One boot, the stop before the charge opens, one more start, a final stop.
     assert [k for k, _ in log] == ["start", "stop", "start", "stop"]
