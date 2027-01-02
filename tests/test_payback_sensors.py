@@ -1695,7 +1695,7 @@ def test_payback_boiler_and_heat_pump_are_enum_without_a_source():
 
 @pytest.mark.parametrize(
     ("permit", "expected"),
-    [(True, "active"), (False, "shadow"), (None, "shadow")],
+    [(True, "not_executed"), (False, "shadow"), (None, "shadow")],
 )
 def test_payback_boiler_control_state_follows_the_boiler_permit(permit, expected):
     coordinator = _shadow_coordinator()

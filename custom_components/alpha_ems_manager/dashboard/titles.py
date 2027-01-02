@@ -365,6 +365,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_control": "Besturing boiler",
         "payback_control_active": "Aangestuurd",
         "payback_control_shadow": "Schaduwmodus",
+        "payback_control_not_executed": "Niet uitgevoerd: de boilerregeling heeft nog niets geschreven",  # noqa: E501
         "payback_reason_no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",  # noqa: E501
         "payback_reason_no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",  # noqa: E501
         "payback_reason_battery_investment_not_configured": "Er is geen batterij-investering ingesteld en de optie om die te eisen staat aan, dus er is geen rendement of terugverdientijd om te tonen.",  # noqa: E501
@@ -713,6 +714,7 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_control": "Boiler control",
         "payback_control_active": "Controlled",
         "payback_control_shadow": "Shadow mode",
+        "payback_control_not_executed": "Not executed: the boiler writer has not written yet",  # noqa: E501
         "payback_reason_no_investment_configured": "No investment amount is configured, so there is no return to show.",  # noqa: E501
         "payback_reason_no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",  # noqa: E501
         "payback_reason_battery_investment_not_configured": "No battery investment is set and the option to require one is on, so there is no return or payback to show.",  # noqa: E501
