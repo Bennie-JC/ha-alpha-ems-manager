@@ -3272,6 +3272,58 @@ async def test_options_advanced_terminal_daytype_shadow_serialises_and_submits(
 
 
 @pytest.mark.parametrize(
+    "stored", [{}, {"estimated_price_cap": None}, {"estimated_price_cap": True}]
+)
+async def test_options_advanced_estimated_price_cap_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The option defaults to False, serialises like the frontend and submits."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    field = next(f for f in fields if f["name"] == "estimated_price_cap")
+    expected = stored.get("estimated_price_cap") is True
+    assert field["default"] is expected
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["estimated_price_cap"] is expected
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"estimated_price_cap": not expected}
+    )
+    assert setup_integration.options["estimated_price_cap"] is (not expected)
+
+
+async def test_options_advanced_untouched_submit_adds_only_estimated_price_cap(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An untouched advanced submit freezes only form fields, new key is False."""
+    from tests.test_translations import EXPECTED_OPTIONS_FIELDS
+
+    before = dict(setup_integration.options)
+    assert "estimated_price_cap" not in before
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    added = set(setup_integration.options) - set(before)
+    form_before_change = set(EXPECTED_OPTIONS_FIELDS["advanced"]) - {
+        "estimated_price_cap"
+    }
+    assert setup_integration.options["estimated_price_cap"] is False
+    assert added - {"estimated_price_cap"} <= form_before_change
+    assert "estimated_price_cap" in added
+
+
+@pytest.mark.parametrize(
     "stored", [{}, {"tolerate_role_gaps": None}, {"tolerate_role_gaps": True}]
 )
 async def test_options_advanced_tolerate_role_gaps_serialises_and_submits(
