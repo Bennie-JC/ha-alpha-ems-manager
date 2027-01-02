@@ -681,3 +681,39 @@ def test_quarter_without_any_measurement_is_still_unknown_flow() -> None:
     entry = day.entries()[_key(1)]
     assert entry["reason"] == "unknown_flow"
     assert entry["charge_dc_kwh"] is None
+
+
+def test_counter_unavailable_record_keeps_the_sub_reason_as_counter_detail() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        SENSOR_BATTERY_TOTAL_CHARGE,
+    )
+
+    runner, coord, ev, _store, _add = _backfill_setup()
+    # Charge counter drops inside the quarter (reset); discharge has no samples.
+    for minute, value in ((0, 5.0), (10, 4.0), (20, 6.0)):
+        coord.counter_samples.add(
+            SENSOR_BATTERY_TOTAL_CHARGE, T0 + timedelta(minutes=minute), value
+        )
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=30), UTC)
+    rec = ev.quarter(T0)
+    assert rec["reason"] == "counter_unavailable"  # AC-3: token unchanged
+    assert rec["counter_detail"] == {  # AC-1
+        "charge": "counter_reset",
+        "discharge": "counter_missing",
+    }
+
+
+def test_merge_allocation_quarter_keeps_counter_detail() -> None:  # AC-4
+    from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
+        merge_allocation_quarter,
+    )
+
+    rec = build_allocation_record(
+        T0, None, None, None, buckets.BucketState(), None, None, None
+    )
+    rec["reason"] = "counter_unavailable"
+    rec["counter_detail"] = {"charge": "counter_gap"}
+    merged = merge_allocation_quarter(None, "10:00", rec)
+    assert merged["quarters"]["10:00"]["counter_detail"] == {"charge": "counter_gap"}
+    again = merge_allocation_quarter(merged, "10:00", rec)
+    assert again["quarters"]["10:00"] == rec

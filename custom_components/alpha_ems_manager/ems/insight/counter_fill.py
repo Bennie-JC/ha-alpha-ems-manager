@@ -36,6 +36,10 @@ class CounterFill:
     charge_reason: str | None
     discharge_reason: str | None
     source: str = SOURCE_COUNTER_DELTA
+    #: Sub-reason per failed direction (``counter_missing`` / ``counter_gap`` /
+    #: ``counter_reset``), kept when a caller folds the reason into a coarser
+    #: token. ``None`` when no direction failed.
+    detail: dict[str, str] | None = None
 
 
 def _boundary(
@@ -128,4 +132,12 @@ def fill_quarter(
         except Exception:
             results.append((None, REASON_MISSING))
     (c_val, c_reason), (d_val, d_reason) = results
-    return CounterFill(c_val, d_val, c_reason, d_reason)
+    detail = {
+        name: reason
+        for name, value, reason in (
+            ("charge", c_val, c_reason),
+            ("discharge", d_val, d_reason),
+        )
+        if value is None and reason
+    }
+    return CounterFill(c_val, d_val, c_reason, d_reason, detail=detail or None)
