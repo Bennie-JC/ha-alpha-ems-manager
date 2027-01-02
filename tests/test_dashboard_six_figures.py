@@ -120,10 +120,10 @@ def _render_cell(cell: str, attrs: dict) -> str:
         (14.80478666695615, "€\u00a014,80"),
         (0.166752, "€\u00a00,17"),
         (0, "€\u00a00,00"),
-        (-3.456, "-€\u00a03,46"),
+        (-3.456, "\u2212€\u00a03,46"),
         (-0.001, "€\u00a00,00"),
         (1234.5, "€\u00a01.234,50"),
-        (-1234567.891, "-€\u00a01.234.567,89"),
+        (-1234567.891, "\u2212€\u00a01.234.567,89"),
     ],
 )
 def test_dutch_card_formats_euros(value: float, text: str) -> None:
@@ -135,7 +135,7 @@ def test_dutch_card_formats_euros(value: float, text: str) -> None:
     [
         (1234.5, "€\u00a01,234.50"),
         (14.80478666695615, "€\u00a014.80"),
-        (-3.456, "-€\u00a03.46"),
+        (-3.456, "\u2212€\u00a03.46"),
     ],
 )
 def test_english_card_formats_euros(value: float, text: str) -> None:

@@ -725,13 +725,15 @@ def _money_expr(expr: str, lang: str, *, nbsp: bool = False) -> str:
     through unchanged. Display only. Jinja has no thousands filter, so
     ``str.format`` builds ``1,234.50`` and Dutch swaps the separators through a
     ``_`` placeholder (no amount string contains ``_``). With ``nbsp`` the space
-    after the euro sign is a non-breaking space (U+00A0), so an amount never
-    wraps between ``€`` and the number (the six-figure and comparison tables).
+    after the euro sign is a non-breaking space (U+00A0) and the sign is the minus
+    sign U+2212 (not a hyphen, which can break), so an amount never wraps between
+    sign, ``€`` and number (the six-figure and comparison tables).
     """
     amount = f"'{{:,.2f}}'.format({expr}|abs)"
     if lang == "nl":
         amount += ".replace(',', '_').replace('.', ',').replace('_', '.')"
-    sign = f"('-' if {expr}|round(2) < 0 else '')"
+    minus = "\u2212" if nbsp else "-"
+    sign = f"('{minus}' if {expr}|round(2) < 0 else '')"
     space = "\u00a0" if nbsp else " "
     money = f"({sign} ~ '€{space}' ~ {amount})"
     return f"({money} if ({expr} is number and {expr} is not boolean) else {expr})"
@@ -1217,22 +1219,19 @@ _CMP_PERIODS: tuple[tuple[str, str, str, str], ...] = (
     ("month", "last_month", "six_period_month", "six_period_last_month"),
     ("year", "last_year", "six_period_year", "six_period_last_year"),
 )
-_CMP_BAR_WIDTH = 6
 
 
 def _cmp_row(lang: str) -> str:
     """One comparison row template for ``lang``, single line, four cells
-    (label, current period, previous period, difference followed by the bar).
+    (label, current period, previous period, difference).
 
     Numbers only: a missing value shows an en dash; the difference is a dash
-    when either side is missing and gets no bar then (the legend under the table
-    names the reason of either side from the ``_reason_code`` attributes).
-    Amounts are one-line euros (``_money_expr`` with a non-breaking space); the
-    difference is signed
-    (``+€ 4,80``, ``-€ 1,20``, ``€ 0,00`` when it rounds to zero). The bar shows
-    the current period only, scaled to the larger absolute value of the pair (a
-    zero maximum gives an empty bar, no division); a negative value uses a
-    lighter block. No ``default(.., true)``: a real 0 shows.
+    when either side is missing (the legend under the table names the reason of
+    either side from the ``_reason_code`` attributes). Amounts are one-line
+    euros (``_money_expr`` with a non-breaking space and U+2212 minus); the
+    difference is signed (``+€ 4,80``, a U+2212 minus before ``€ 1,20``, ``€ 0,00``
+    when it rounds to zero). No bar: wide cells overflowed the card on a phone. No
+    ``default(.., true)``: a real 0 shows.
     """
     cur = _money_expr("c", lang, nbsp=True)
     prev = _money_expr("p", lang, nbsp=True)
@@ -1242,15 +1241,11 @@ def _cmp_row(lang: str) -> str:
         "{% set p = state_attr('@E@', '@PREV@_@FIGURE@') %}"
         "{% set cn = c is number and c is not boolean %}"
         "{% set pn = p is number and p is not boolean %}"
-        "{% set m = [(c | abs) if cn else 0, (p | abs) if pn else 0] | max %}"
-        "{% set cb = (((c | abs) / m * @W@) | round(0, 'ceil') | int) "
-        "if (cn and m > 0) else 0 %}"
         "{% set d = (c - p) if (cn and pn) else 0 %}"
-        "{% set b = (('█' if c >= 0 else '▒') * cb) if cn else '' %}"
         f"| @LABEL@ | {{{{ {cur} if cn else '{_DASH}' }}}} | "
         f"{{{{ {prev} if pn else '{_DASH}' }}}} | "
-        f"{{{{ ((('+' if d | round(2) > 0 else '') ~ {diff}) "
-        f"~ ((' ' ~ b) if b else '')) if (cn and pn) else '{_DASH}' }}}} |"
+        f"{{{{ (('+' if d | round(2) > 0 else '') ~ {diff}) "
+        f"if (cn and pn) else '{_DASH}' }}}} |"
     )
 
 
@@ -1275,7 +1270,6 @@ def _comparison_table(
                 "PREV": prev,
                 "FIGURE": figure,
                 "LABEL": t(f"six_{figure}"),
-                "W": str(_CMP_BAR_WIDTH),
             },
         )
         for figure in figures

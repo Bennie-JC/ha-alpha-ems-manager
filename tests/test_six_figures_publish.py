@@ -40,6 +40,16 @@ def test_attributes_equal_diagnostics_for_newest_regime() -> None:
         scope_regime = attrs[f"{scope}_regime"]
         assert scope_regime in (None, *block[scope].get("by_regime", {}))
         cell = block[scope].get("by_regime", {}).get(scope_regime)
+        if scope == "lifetime" and cell is not None:
+            # lifetime sums every regime of the scope
+            regs = block[scope]["by_regime"].values()
+            for name in SIX_FIGURE_NAMES:
+                vals = [r[name]["value"] for r in regs]
+                if None in vals:
+                    assert attrs[f"lifetime_{name}"] is None
+                else:
+                    assert attrs[f"lifetime_{name}"] == pytest.approx(sum(vals))
+            continue
         if cell is None:
             assert "value" not in block[scope] or block[scope]["reason"]
             for name in SIX_FIGURE_NAMES:
