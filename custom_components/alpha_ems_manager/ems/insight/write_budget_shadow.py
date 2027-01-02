@@ -16,12 +16,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from .write_budget_scenario_const import SCENARIO_DAILY_BUDGET
+
 OUTCOME_FINANCIAL_WRITE = "financial_write"
 REASON_LAST_SLOT_RESERVED = "hold_last_slot_reserved"
 
-# Fixed what-if daily budget (D-0607). Deliberately independent of the live
-# ``FINANCIAL_MAX_WRITES_PER_DAY``: it must not follow later changes of it.
-SCENARIO_DAILY_BUDGET = 16
+# Fixed what-if daily budget (D-0607); see the constant module for why it is
+# independent of the live ``FINANCIAL_MAX_WRITES_PER_DAY``.
 SCENARIO_LIMIT_16 = "limit_16"
 
 

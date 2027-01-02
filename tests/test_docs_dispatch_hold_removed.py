@@ -43,7 +43,7 @@ def test_no_dispatch_hold_wording(path: Path) -> None:
         "no expiry timer",
         "10-100",
         "12 h",
-        "4 financial writes a day",
+        "16 financial writes a day",
     ],
 )
 def test_dispatch_doc_describes_reserve_hold(needle: str) -> None:
