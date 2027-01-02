@@ -613,6 +613,7 @@ class _Ledger:
         reason: str | None = None,
         source: str | None = None,
         benefit_eur: float | None = None,
+        benefit_at: str | None = None,
     ) -> None:
         benefit = (
             float(benefit_eur)
@@ -627,6 +628,7 @@ class _Ledger:
                 "reason": reason,
                 "source": source or WRITE_SOURCE_BY_KIND.get(kind, kind),
                 "benefit_eur": benefit,
+                **({"benefit_at": benefit_at} if benefit_at is not None else {}),
             }
         )
         del self.write_log[:-WRITE_LOG_MAX]
@@ -646,6 +648,7 @@ class _Ledger:
                 "kind": kind,
                 "level": level,
                 "benefit_eur": benefit,
+                **({"benefit_at": benefit_at} if benefit_at is not None else {}),
                 "source": source or WRITE_SOURCE_BY_KIND.get(kind, kind),
                 "reason": reason,
                 "slot_index": slot_index,
@@ -730,6 +733,8 @@ class BackupReserveWriter:
         self._ppw_first_above_s: float | None = None
         #: Benefit handed over this cycle (log and counter only, never a decision).
         self._write_benefit_eur: float | None = None
+        # Time of the round that produced ``_write_benefit_eur`` (log only).
+        self._write_benefit_at: str | None = None
         #: Windows whose skip was already counted: ``(reason, window)``.
         self._counted_skips: set[tuple[str, str]] = set()
         self._counted_day: str = ""
@@ -1346,6 +1351,7 @@ class BackupReserveWriter:
         soc_pct: float | None = None,
         season_reserve_pct: float | None = None,
         financial_benefit_eur: float | None = None,
+        financial_benefit_at: str | None = None,
         charge_ahead: bool | None = None,
         protects_charge: bool | None = None,
         battery_power_kw: float | None = None,
@@ -1356,6 +1362,7 @@ class BackupReserveWriter:
     ) -> None:
         """Run one cycle. Unarmed: compute only. Armed: may write and read back.
 
+        ``financial_benefit_at`` is the time of the round that computed it (log only).
         ``financial_benefit_eur`` is only recorded in the write log and the
         low-benefit counter; no write decision reads it. ``battery_power_kw``
         (positive = discharging) and ``ceiling_kw`` only feed the observe-only
@@ -1371,6 +1378,11 @@ class BackupReserveWriter:
         self._ceiling_kw = ceiling_kw
         self._fold_post_write_sample(now, battery_power_kw, grid_export_kw)
         self._write_benefit_eur = financial_benefit_eur
+        # Reset every round; only the timestamp handed over with this round's
+        # benefit counts (never the stored hold benefit's older timestamp).
+        self._write_benefit_at = (
+            financial_benefit_at if financial_benefit_eur is not None else None
+        )
         if charge_ahead is not None:
             self.charge_ahead = charge_ahead
         if protects_charge is not None:
@@ -1509,6 +1521,7 @@ class BackupReserveWriter:
                     day,
                     self._write_benefit_eur,
                     now_iso=now_iso,
+                    benefit_at=self._write_benefit_at,
                 )
             self.last_decision_reason = f"{DECISION_HELD_BACK}:{held}"
             self.pending_pct = target
@@ -1817,6 +1830,7 @@ class BackupReserveWriter:
             self.last_decision_reason,
             self._write_source(kind),
             self._write_benefit_eur,
+            self._write_benefit_at,
         )
         self._open_post_write_window(now, level, kind, previous_level)
         try:
@@ -1926,6 +1940,7 @@ class BackupReserveWriter:
         day: str,
         benefit_eur: float | None = None,
         now_iso: str | None = None,
+        benefit_at: str | None = None,
     ) -> None:
         """Count a skipped hold raise once per ``(reason, window)`` today.
 
@@ -1962,6 +1977,7 @@ class BackupReserveWriter:
                 "estimated_loss_eur": loss,
                 "estimated_loss_reason": loss_reason,
                 **({"noted_at": now_iso} if now_iso is not None else {}),
+                **({"benefit_at": benefit_at} if benefit_at is not None else {}),
             }
         )
         del self._unprotected_holds[:-UNPROTECTED_HOLDS_MAX]

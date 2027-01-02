@@ -6003,6 +6003,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 reason="raise",
                 benefit_eur=handover_benefit,
                 at=now.isoformat(),
+                benefit_basis="gate" if handover_benefit is not None else None,
             )
         return {
             "financial_target": float(target),
@@ -6010,6 +6011,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "soc_pct": soc,
             # Estimate for the write log and the low-benefit counter only.
             "financial_benefit_eur": handover_benefit,
+            # Time of this round, for the write log; None without a benefit.
+            "financial_benefit_at": (
+                now.isoformat() if handover_benefit is not None else None
+            ),
             "charge_ahead": ahead,
             "protects_charge": protects,
             "planned_charge_target": planned_charge_target(
@@ -15742,6 +15747,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         quarter_start: str | None = None,
         at: str | None = None,
         anchor: str | None = None,
+        benefit_basis: str | None = None,
     ) -> None:
         """Keep one entry of the reserve decision log (#3257). Never raises.
 
@@ -15761,6 +15767,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
             if anchor is not None:
                 entry["anchor"] = anchor
+            if benefit_basis is not None:
+                entry["benefit_basis"] = benefit_basis
             for previous in reversed(self._reserve_decisions):
                 if previous.get("kind") == kind:
                     if all(
@@ -15772,6 +15780,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "reason",
                             "quarter_start",
                             "anchor",
+                            "benefit_basis",
                         )
                     ):
                         return
@@ -15805,6 +15814,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "quarter_start": None,
                 }
             )
+            if w.get("benefit_at") is not None:
+                entries[-1]["benefit_at"] = w["benefit_at"]
         entries.extend(dict(d) for d in self._reserve_decisions)
         entries.sort(key=lambda e: str(e.get("at") or ""))
         return entries
