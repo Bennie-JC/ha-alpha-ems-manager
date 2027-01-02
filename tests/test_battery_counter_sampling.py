@@ -145,7 +145,12 @@ async def _restart_quarter_fill(hass, coord, with_shutdown: bool):
 
 async def test_restart_quarter_filled_with_shutdown_sample(
     hass, mock_config_entry
-) -> None:  # AC-4, AC-7
+) -> None:  # AC-7
+    """AC-4 (amended): persisted sample at quarter start minus 30 min.
+
+    With the shutdown sample at plus 12 min the start bracket is 42 min (within
+    the 45 min limit) and the end bracket is 4 min, so both directions are filled.
+    """
     coord = await _coord(hass, mock_config_entry)
     fill = await _restart_quarter_fill(hass, coord, True)
     assert fill.charge_kwh is not None and fill.discharge_kwh is not None
@@ -155,7 +160,12 @@ async def test_restart_quarter_filled_with_shutdown_sample(
 
 async def test_restart_quarter_unavailable_without_shutdown_sample(
     hass, mock_config_entry
-) -> None:  # AC-5
+) -> None:
+    """AC-5 (amended): same fixture without the shutdown sample.
+
+    The start bracket runs from minus 30 min to the first post-restart sample at
+    plus 16 min: 46 min, over the 45 min limit, so both directions are unavailable.
+    """
     coord = await _coord(hass, mock_config_entry)
     fill = await _restart_quarter_fill(hass, coord, False)
     assert fill.charge_kwh is None and fill.discharge_kwh is None
