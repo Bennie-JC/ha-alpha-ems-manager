@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sensors `battery_grid_charged_today` and `battery_pv_charged_today` report 0 kWh instead of unknown at the local day rollover, until the first quarter of the new day is recorded; only when the newest register entry is exactly yesterday's, so a stalled register stays unknown (#5659).
 - Backup reserve writer: the daily financial write budget is raised from 4 to 16 and the raise budget from 6 to 16 (D-0607), so 15 plan slots remain and one write stays reserved for the restore. The emergency path keeps 6 writes per day; the 15-minute interval and the permanent 10 % floor are unchanged (#5655).
 
 ## [1.0.0-beta.125]
