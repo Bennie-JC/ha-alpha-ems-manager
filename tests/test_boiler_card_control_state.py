@@ -63,3 +63,31 @@ def test_heat_pump_has_no_control_state():
         _coordinator(True, _state(WriteResult("written"))), "payback_heat_pump", {}
     )
     assert "control_state" not in attrs
+
+
+def test_not_executed_carries_reason_and_detail():
+    writer = _state(WriteResult("skipped", "legionella_run"), 55.0)
+    attrs = _with_control_state(_coordinator(True, writer), "payback_boiler", {})
+    assert attrs["control_state"] == "not_executed"
+    assert attrs["control_reason"] == "skipped"
+    assert attrs["control_detail"] == "legionella_run"
+    never = _with_control_state(_coordinator(True, _state()), "payback_boiler", {})
+    assert never["control_reason"] == "writer_never_ran"
+    assert never["control_detail"] is None
+
+
+@pytest.mark.parametrize("writer", [_state(WriteResult("written"), 55.0)])
+def test_reason_not_set_for_active_or_shadow(writer):
+    active = _with_control_state(_coordinator(True, writer), "payback_boiler", {})
+    shadow = _with_control_state(_coordinator(False, writer), "payback_boiler", {})
+    for attrs in (active, shadow):
+        assert "control_reason" not in attrs
+        assert "control_detail" not in attrs
+
+
+def test_unreadable_writer_sets_no_reason():
+    coordinator = SimpleNamespace(
+        entry=SimpleNamespace(data={}, options={"permit_boiler": True})
+    )
+    attrs = _with_control_state(coordinator, "payback_boiler", {})
+    assert "control_reason" not in attrs
