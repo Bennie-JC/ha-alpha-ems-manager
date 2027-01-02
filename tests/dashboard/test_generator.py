@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "c2a4c52b1afeefad19e3daf0fd927ad3654787bdb103683fb98e43a63dcd840a"
+FULL_HASH = "038b4e4124170f38284290ba4026afa62bbd2ff3398f0ab6dca7fa2781468d17"
 
 
 class _Entry:
@@ -1442,6 +1442,46 @@ def test_payback_boiler_card_shows_the_real_control_state(language):
         content, states, {boiler: {**attrs, "control_state": "not_executed"}}
     )
     assert TITLES[language]["payback_control_not_executed"] in idle
+    for reason in ("writer_never_ran", "restored_no_run"):
+        never = _render(
+            content,
+            states,
+            {
+                boiler: {
+                    **attrs,
+                    "control_state": "not_executed",
+                    "control_reason": reason,
+                }
+            },
+        )
+        assert TITLES[language]["payback_control_not_executed"] in never
+    legionella = _render(
+        content,
+        states,
+        {
+            boiler: {
+                **attrs,
+                "control_state": "not_executed",
+                "control_reason": "skipped",
+                "control_detail": "legionella_run",
+            }
+        },
+    )
+    assert TITLES[language]["payback_control_skipped_legionella"] in legionella
+    assert TITLES[language]["payback_control_not_executed"] not in legionella
+    other_skip = _render(
+        content,
+        states,
+        {
+            boiler: {
+                **attrs,
+                "control_state": "not_executed",
+                "control_reason": "skipped",
+                "control_detail": "mode_not_active",
+            }
+        },
+    )
+    assert TITLES[language]["payback_control_not_executed"] in other_skip
     assert TITLES[language]["payback_control_active"] not in idle
     assert TITLES[language]["payback_control_shadow"] not in idle
     missing = _render(content, states, {boiler: attrs})

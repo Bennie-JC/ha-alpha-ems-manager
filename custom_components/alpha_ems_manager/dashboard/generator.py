@@ -325,7 +325,11 @@ _PAYBACK_CONTROL_ROW = (
     "{% set cs = state_attr('@E@', 'control_state') -%}"
     "{% if cs == 'active' -%}**@LABEL@:** @ACTIVE@"
     "{%- elif cs == 'shadow' -%}**@LABEL@:** @SHADOW@"
-    "{%- elif cs == 'not_executed' -%}**@LABEL@:** @NOT_EXECUTED@{%- endif %}"
+    "{%- elif cs == 'not_executed' -%}**@LABEL@:** "
+    "{% if state_attr('@E@', 'control_reason') == 'skipped' "
+    "and state_attr('@E@', 'control_detail') == 'legionella_run' -%}"
+    "@SKIPPED_LEGIONELLA@{%- else -%}@NOT_EXECUTED@{%- endif -%}"
+    "{%- endif %}"
 )
 
 #: English prefix of the sensor reason when day rows are missing; the dates follow
@@ -2167,6 +2171,7 @@ def build_dashboard(
                         "ACTIVE": t("payback_control_active"),
                         "SHADOW": t("payback_control_shadow"),
                         "NOT_EXECUTED": t("payback_control_not_executed"),
+                        "SKIPPED_LEGIONELLA": t("payback_control_skipped_legionella"),
                     },
                 )
             )

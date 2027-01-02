@@ -4686,8 +4686,11 @@ def _with_control_state(
 
     Permit off is ``shadow`` (same check as ``boiler_write``). With the permit on
     the writer outcome decides: ``active`` only for a written/unchanged last
-    result, otherwise ``not_executed`` (also when the writer cannot be read). The
-    heat pump has no permit key, so it gets no control line.
+    result, otherwise ``not_executed`` (also when the writer cannot be read). Only
+    ``not_executed`` also carries ``control_reason`` and ``control_detail`` (the
+    writer status and its detail, e.g. ``skipped`` / ``legionella_run``); an
+    unreadable writer sets neither. The heat pump has no permit key, so it gets no
+    control line.
     """
     if key == SENSOR_PAYBACK_BOILER:
         if entry_options(coordinator).get(CONF_PERMIT_BOILER) is not True:
@@ -4698,6 +4701,9 @@ def _with_control_state(
                 coordinator.ems_shadow.boiler_write, "planned", "active"
             )
             state = "active" if status.state == "active" else "not_executed"
+            if state == "not_executed":
+                attrs["control_reason"] = status.reason
+                attrs["control_detail"] = status.detail
         except Exception:
             state = "not_executed"
         attrs["control_state"] = state
