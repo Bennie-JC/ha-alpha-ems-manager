@@ -5,7 +5,9 @@ A synthetic night (a hold window over cheap quarters before a dear one) is run
 through the real coordinator twice: once with ``terminal_outlook_net_load`` and
 ``terminal_daytype_shadow`` (and ``estimated_price_cap``) missing from the
 entry options and once with all stored as False. Both runs must give
-identical battery charge/discharge/hold rows, identical ``holds_from_rows`` output and identical backup-reserve writes.
+identical battery charge/discharge/hold rows, identical ``holds_from_rows``
+output and identical backup-reserve writes.
+writes.
 The options are plumbing only: nothing reads them yet.
 """
 
