@@ -65,9 +65,10 @@ inverter charge from the grid. With the option `financial_cap_reserve_at_soc` (d
 level is clamped once more to `floor(SoC)` with the SoC read at the moment of the write, so a
 pending or restored raise decided at a higher SoC never sits above the battery; a planned
 charge row that targets the level keeps its protection write, and the level never goes below
-the emergency level. No value below 10 % is ever written. The writer makes at most 6
-writes per day (the counter survives restarts), at least 15 minutes apart; financial plan
-writes and re-asserts together stay within that bound.
+the emergency level. No value below 10 % is ever written. The emergency path makes at most 6
+writes per day (the counter survives restarts), at least 15 minutes apart. Financial plan
+writes have their own budget of 16 per day (15 plan slots, one kept for the restore) and
+financial raises and re-asserts together stay within 16 per day.
 
 ### Without backup
 

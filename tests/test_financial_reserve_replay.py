@@ -720,6 +720,9 @@ async def test_shadow_worthy_leaves_the_recorded_writes_unchanged(
     assert any("financial_target" in h for h in handovers) is not refused
 
     monkeypatch.undo()
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, __name__)
     monkeypatch.setattr(mod, "FINANCIAL_HOLD_MIN_QUARTERS", 1)
     writes_off, handovers_off, _ = await _last_slot_run(
         s, emergency, used_slots, False, monkeypatch
@@ -1441,3 +1444,18 @@ async def test_15h_refused_cap_refresh_closes_the_hold_gate_window(
     await _replay_15h(s, _RESTART_MINUTES[:2], steps=_REFRESH_STEP + 1)
     assert [d["reason"] for d in _hold_ends(s)] == ["cap_refresh_refused"]
     assert s.coord._hold_gate_open is None
+
+
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(request, monkeypatch) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

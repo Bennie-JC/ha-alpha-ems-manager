@@ -240,6 +240,7 @@ from .const import (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
     CONF_ENTSOE_TOKEN,
+    CONF_ESTIMATED_PRICE_CAP,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_ENTITY,
@@ -396,6 +397,7 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_WINTER,
     DEFAULT_EMERGENCY_WINTER_END_MONTH,
     DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    DEFAULT_ESTIMATED_PRICE_CAP,
     DEFAULT_EVENING_HOLD_PROBE,
     DEFAULT_EXECUTION_CARRY_WITHIN_SOC_STEP,
     DEFAULT_EXECUTION_HOLD_AFTER_CHARGE_STOP,
@@ -918,6 +920,7 @@ from .ems.insight.surplus_export_missed import settle_surplus_export
 from .ems.insight.wear_exposure import WearExposureState
 from .ems.insight.write_budget_shadow import (
     OUTCOME_FINANCIAL_WRITE,
+    evaluate_write_budget_scenarios,
     evaluate_write_budget_shadow,
 )
 from .ems.optimizer.params import (
@@ -2805,6 +2808,8 @@ class SourceConfig:
     terminal_outlook_net_load: bool = False
     #: Day-type shadow for the terminal outlook (default off; nothing reads it yet).
     terminal_daytype_shadow: bool = False
+    #: Cap on estimated prices (default off; nothing reads it yet).
+    estimated_price_cap: bool = False
     #: Tolerate role gaps (default off): fills up to 4 missing airco or boiler role
     #: quarters per day for the heating-fit base load and lowers the double-count
     #: coverage minimum (``TOLERANT_ALIGNMENT_MIN_COVERAGE_QUARTERS``).
@@ -3164,6 +3169,9 @@ class SourceConfig:
             ),
             terminal_daytype_shadow=bool(
                 value(CONF_TERMINAL_DAYTYPE_SHADOW, DEFAULT_TERMINAL_DAYTYPE_SHADOW)
+            ),
+            estimated_price_cap=bool(
+                value(CONF_ESTIMATED_PRICE_CAP, DEFAULT_ESTIMATED_PRICE_CAP)
             ),
             tolerate_role_gaps=bool(
                 value(CONF_TOLERATE_ROLE_GAPS, DEFAULT_TOLERATE_ROLE_GAPS)
@@ -4218,6 +4226,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     learning_journal_store: Any = None
     hold_gate_comparison_store: Any = None
     write_budget_shadow_store: Any = None
+    reserve_write_lifetime_store: Any = None
     boiler_plan_error_store: Any = None
     purchase_value_store: Any = None
 
@@ -7943,19 +7952,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         counters = getattr(writer, "write_counters", None)
         if counters is not None:
             spent = counters(now.date().isoformat())[0]
-        self.write_budget_shadow_days[key] = evaluate_write_budget_shadow(
+        shadow_kwargs: dict[str, Any] = {
+            "floor_option_on": bool(
+                getattr(self.config, "financial_raise_min_benefit_floor", False)
+            ),
+            "release_option_on": _release_option(self.config),
+            "grid_charge_ahead": bool(getattr(writer, "charge_ahead", False)),
+            "day_hold_planned": bool(getattr(writer, "day_hold_planned", False)),
+        }
+        day = evaluate_write_budget_shadow(
             list(records),
             spent,
             FINANCIAL_MAX_WRITES_PER_DAY,
             FINANCIAL_RESTORE_RESERVED_WRITES,
             FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
-            floor_option_on=bool(
-                getattr(self.config, "financial_raise_min_benefit_floor", False)
-            ),
-            release_option_on=_release_option(self.config),
-            grid_charge_ahead=bool(getattr(writer, "charge_ahead", False)),
-            day_hold_planned=bool(getattr(writer, "day_hold_planned", False)),
+            **shadow_kwargs,
         )
+        day["scenarios"] = evaluate_write_budget_scenarios(
+            list(records),
+            spent,
+            FINANCIAL_RESTORE_RESERVED_WRITES,
+            FINANCIAL_LAST_SLOT_MIN_BENEFIT_EUR,
+            **shadow_kwargs,
+        )
+        self.write_budget_shadow_days[key] = day
 
     def _runner_holds(self, day: str) -> list[Any]:
         """The runner's stored hold settlements of the local ``day`` (read only)."""

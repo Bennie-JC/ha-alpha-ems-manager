@@ -134,3 +134,11 @@ async def test_option_on_records_when_the_write_gate_skips(env) -> None:
 async def test_option_on_falls_back_to_old_value_without_cumulative(env) -> None:
     _setup(env, option=True, cumulative=None)
     assert coord_mod._holding_value(env.coord) == OLD_EUR
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

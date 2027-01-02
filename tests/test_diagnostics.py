@@ -180,6 +180,7 @@ async def test_diagnostics_report_every_documented_section(
         "cycle_settlements",
         # Compact decision rows of the newest closed days (O-0125).
         "decision_days",
+        "price_estimate_check",
         # Learning journal lines and counts (record only).
         "learning_journal",
         # Settled hold decisions of the stored decision rows (display only).
@@ -8257,3 +8258,27 @@ async def test_diagnostics_savings_reconciliation_status_reason(
     assert b["excluded_dates"] == ["2026-12-20", "2026-12-21"]
     assert b["excluded_count"] == 2
     coordinator._savings_reconciliation = None
+
+
+async def test_insight_price_fill_estimated_cap_shadow_is_scalar_and_serialisable(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The shadow block passes through price_fill and stays JSON-serialisable."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    shadow = {
+        "estimated_quarters": 96,
+        "estimated_mean_eur_kwh": 0.3285,
+        "capped_mean_eur_kwh": 0.2732,
+        "reference_mean_eur_kwh": 0.2732,
+        "quarters_lowered": 96,
+    }
+    coordinator.ems_shadow.price_fill = {
+        "filled_quarters": 96,
+        "estimated_cap_shadow": shadow,
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["price_fill"]["estimated_cap_shadow"] == shadow
+    assert len(json.dumps(payload["insight"]["price_fill"])) < 1000
+    json.dumps(payload)

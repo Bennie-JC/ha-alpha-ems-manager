@@ -927,6 +927,17 @@ De meting laat zien waarom de batterij 's avonds boven de reserve kan blijven st
 
 Het eurobedrag is een schatting op vlakke prijs, geen grens. De reserve, de eigen ontlaadgrens van 10 % van de omvormer en de registers worden nooit aangeraakt. Het record is `write_feasibility.planner_variant_shadow` in de diagnostiek en staat alleen in het geheugen.
 
+### Cap op geschatte prijzen (`estimated_price_cap`)
+
+**Standaard: uit.** Geavanceerde opties.
+
+| | |
+|---|---|
+| **UIT** | Het plan is ongewijzigd: geschatte kwartieren houden hun eigen geschatte prijs. |
+| **AAN** | Een kwartier met een geschatte prijs (nog niet gepubliceerd) wordt begrensd op de prijs van dezelfde positie een dag eerder, als die positie een gepubliceerd kwartier is. Gepubliceerde kwartieren worden nooit aangepast. De begrensde reeks voedt alleen de planner en de vooruitblik. |
+
+De cap verlaagt een prijs alleen, nooit omhoog. De reserve, de eigen ontlaadgrens van 10 % van de omvormer en de registers worden nooit aangeraakt. Wat de cap zou doen is altijd zichtbaar, ook als de optie uit staat, in `insight.price_fill.estimated_cap_shadow` in de diagnostiek.
+
 ### Battery investment (gross)
 
 **Wat vul ik in?** Wat je batterij heeft gekost, inclusief btw en installatie.

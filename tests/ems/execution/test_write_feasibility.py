@@ -343,15 +343,15 @@ def test_shadow_failure_never_raises_and_defaults_to_none() -> None:
     assert coord.write_feasibility_shadow is None
 
 
-def test_gate_constants_are_unchanged() -> None:
+def test_gate_constants_are_unchanged(default_budget) -> None:
     # Regression pin of the budget the shadow reads (AC-4): no change here.
     assert br.MAX_WRITES_PER_DAY == 6
-    assert br.FINANCIAL_MAX_WRITES_PER_DAY == 4
+    assert br.FINANCIAL_MAX_WRITES_PER_DAY == 16
     assert br.MIN_WRITE_INTERVAL_S == 15 * 60.0
     assert br.write_gate_rules().min_quarters == 2
-    assert br.financial_plan_slots(False, False) == 3
-    assert br.financial_plan_slots(True, False) == 2
-    assert br.financial_plan_slots(True, True) == 3
+    assert br.financial_plan_slots(False, False) == 15
+    assert br.financial_plan_slots(True, False) == 14
+    assert br.financial_plan_slots(True, True) == 15
 
 
 # -- a hold the active raise already covers costs no write (#4395) ----------
@@ -1046,3 +1046,18 @@ def test_shadow_total_uses_the_energy_above_the_reserve() -> None:
     assert out["lost_value_eur_total"] == pytest.approx(
         sum(e["lost_value_eur"] for e in out["infeasible"]), abs=1e-4
     )
+
+
+@pytest.fixture
+def default_budget() -> None:
+    """Marker fixture: a test that requests it runs on the shipped budget."""
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(request, monkeypatch) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    if "default_budget" in request.fixturenames:
+        return
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

@@ -3,9 +3,10 @@
 
 A synthetic night (a hold window over cheap quarters before a dear one) is run
 through the real coordinator twice: once with ``terminal_outlook_net_load`` and
-``terminal_daytype_shadow`` missing from the entry options and once with both
-stored as False. Both runs must give identical battery charge/discharge/hold
-rows, identical ``holds_from_rows`` output and identical backup-reserve writes.
+``terminal_daytype_shadow`` (and ``estimated_price_cap``) missing from the
+entry options and once with all stored as False. Both runs must give
+identical battery charge/discharge/hold rows, identical ``holds_from_rows``
+output and identical backup-reserve writes.
 The options are plumbing only: nothing reads them yet.
 """
 
@@ -19,10 +20,12 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import (
+    CONF_ESTIMATED_PRICE_CAP,
     CONF_MANAGED_BACKUP_RESERVE,
     CONF_PROBE_HUB,
     CONF_TERMINAL_DAYTYPE_SHADOW,
     CONF_TERMINAL_OUTLOOK_NET_LOAD,
+    DEFAULT_ESTIMATED_PRICE_CAP,
     DEFAULT_TERMINAL_DAYTYPE_SHADOW,
     DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
     DOMAIN,
@@ -51,11 +54,14 @@ def _config_for(options: dict, base):
     assert DEFAULT_TERMINAL_DAYTYPE_SHADOW is False
     assert cfg.terminal_outlook_net_load is False
     assert cfg.terminal_daytype_shadow is False
+    assert DEFAULT_ESTIMATED_PRICE_CAP is False
+    assert cfg.estimated_price_cap is False
     # Keep the fixture's own overrides, take only the options from the entry.
     return replace(
         base,
         terminal_outlook_net_load=cfg.terminal_outlook_net_load,
         terminal_daytype_shadow=cfg.terminal_daytype_shadow,
+        estimated_price_cap=cfg.estimated_price_cap,
     )
 
 
@@ -96,6 +102,7 @@ async def test_night_default_equals_option_absent(env) -> None:
             **base_options,
             CONF_TERMINAL_OUTLOOK_NET_LOAD: DEFAULT_TERMINAL_OUTLOOK_NET_LOAD,
             CONF_TERMINAL_DAYTYPE_SHADOW: DEFAULT_TERMINAL_DAYTYPE_SHADOW,
+            CONF_ESTIMATED_PRICE_CAP: DEFAULT_ESTIMATED_PRICE_CAP,
         },
     )
     assert absent["writes"], "the night fixture writes the reserve"
@@ -106,9 +113,23 @@ async def test_night_default_equals_option_absent(env) -> None:
 
 
 def test_coordinator_config_true_when_set() -> None:
-    options = {CONF_TERMINAL_OUTLOOK_NET_LOAD: True, CONF_TERMINAL_DAYTYPE_SHADOW: True}
+    options = {
+        CONF_TERMINAL_OUTLOOK_NET_LOAD: True,
+        CONF_TERMINAL_DAYTYPE_SHADOW: True,
+        CONF_ESTIMATED_PRICE_CAP: True,
+    }
     cfg = SourceConfig.from_entry(
         MockConfigEntry(domain=DOMAIN, data={}, options=options)
     )
     assert cfg.terminal_outlook_net_load is True
     assert cfg.terminal_daytype_shadow is True
+    assert cfg.estimated_price_cap is True
+
+
+def test_estimated_price_cap_none_gives_false() -> None:
+    cfg = SourceConfig.from_entry(
+        MockConfigEntry(
+            domain=DOMAIN, data={}, options={CONF_ESTIMATED_PRICE_CAP: None}
+        )
+    )
+    assert cfg.estimated_price_cap is False

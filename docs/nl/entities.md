@@ -153,8 +153,12 @@ niet gelijk aan de energie die in de cellen wordt opgeslagen. Het is een schatti
 (attribuut `label: estimated`). Het attribuut `coverage_ratio` (0 tot 1) geeft aan welk
 deel van de kwartieren van vandaag is vastgelegd; `quarters_recorded` en
 `quarters_expected` geven de aantallen erachter. Een lage verhouding betekent dat de
-waarde de dag te laag inschat. De waarde blijft onbekend, nooit 0, zolang er nog geen
-kwartier van vandaag is vastgelegd.
+waarde de dag te laag inschat. Zolang er nog geen kwartier van vandaag is vastgelegd blijft de
+waarde onbekend, nooit 0, met één uitzondering: bij de dagwissel, als het nieuwste
+registeritem precies dat van gisteren is (of het item van vandaag nog geen vastgelegd
+kwartier heeft), is de waarde 0 tot het eerste kwartier van de nieuwe dag is vastgelegd.
+Een register met een ouder nieuwste item, een leeg register of een onleesbaar register
+blijft onbekend.
 
 ### Battery PV Charged Today
 
@@ -162,7 +166,7 @@ kwartier van vandaag is vastgelegd.
 
 De batterijlading van vandaag die van PV kwam, ook aan de AC-zijde gemeten. Ook dit is
 een schatting, met dezelfde attributen (`label: estimated`, `coverage_ratio` van 0 tot 1,
-`quarters_recorded`, `quarters_expected`) en dezelfde regel: onbekend, niet 0.
+`quarters_recorded`, `quarters_expected`) en dezelfde regel: onbekend, niet 0, met dezelfde dagwissel-uitzondering van 0 tot het eerste kwartier van de nieuwe dag.
 
 ### Campaign Starts Today
 
@@ -875,6 +879,8 @@ Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten d
 de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baseline` (`house_without_battery`) and `basis_note` (plain English, not translated) name the baseline: the saving against a house without a battery, wear included, no stored-energy value, not a cash balance. De `baseline` van deze sensor is een ander attribuut dan de basis-id's `no_battery` en `plain_self_consumption` van de twee besparingssensoren hierboven. Attribuut `level` is `after_wear`, naast `sealed_days` en `period`. Zie "Vier besparingscijfers" in [Economie](economics.md).
 
 Kerncijfer voor besparing per periode: dag `ng_net_return_today`, maand `ng_net_return_month`, totaal `net_return_after_wear`. Alle andere besparingscijfers zijn een ander niveau of een andere dagenset. Het diagnostiekblok `savings_definitions` toont dezelfde indeling als `headline_per_period`; de tabel staat in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
+
+De attributen `<scope>_<figure>_reason`, `<scope>_<regime>_<figure>_reason`, `<scope>_<regime>_<figure>_reason_code`, `<scope>_<figure>_missing_first` en `<scope>_<figure>_missing_last` (en `today_<figure>_reason`) zijn alleen live: ze staan op de status maar worden niet opgeslagen in de recorder, zodat de opgeslagen attributen onder de recorderlimiet van 16384 bytes blijven. Ze ontbreken in geschiedenisgrafieken en het langetermijnarchief; cijferwaarden, `_days_used` en `<scope>_<figure>_reason_code` blijven wel opgeslagen.
 
 De attributen `missing_days` (ISO-datums, oplopend, maximaal de 8 meest recente) en `missing_days_total` noemen de kalenderdagen binnen het opgeslagen bereik zonder financiële dagrij; leeg / 0 zonder gaten. De attributen `unfigured_days` (ISO-datums, oplopend, maximaal de 8 meest recente) en `unfigured_days_total` noemen de dagen met een rij maar zonder `actual_net_cost_eur`-cijfer; leeg / 0 zonder zulke rijen. Zo'n ontbrekende dag wordt, als het kan, één keer per lokale dag uit recorderstatistieken herbouwd (label `reconstructed`, een schatting); zie [Diagnostics](diagnostics.md).
 

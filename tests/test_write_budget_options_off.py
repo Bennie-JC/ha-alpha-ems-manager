@@ -208,3 +208,11 @@ async def test_night_scenario_reserve_writes_unchanged_with_both_options_off(
     slim, levels = await _night_run(setup, monkeypatch, flags)
     assert levels == [50, 80]
     assert [slim[q][2] for q in (1, 7, 9, 12)] == [1, 1, 2, 2]
+
+
+@pytest.fixture(autouse=True)
+def _small_budget(monkeypatch, request) -> None:
+    """Scenarios here spend the pre-D-0607 budget (4 financial, 6 raise)."""
+    from tests.legacy_write_budget import pin_legacy_budget
+
+    pin_legacy_budget(monkeypatch, request.module.__name__)

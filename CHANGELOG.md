@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.126]
+
+1.0.0-beta.126 is a full release (published by the release gate; HACS offers it as the latest version).
+
+### Added
+
+- Backup reserve: a lifetime write counter for register 0x0850 (persisted in a per-entry store) with a 30-day average. One WARNING is logged when the total exceeds 6000 or the 30-day average exceeds 20 writes per day; no notification. Diagnostics `backup_reserve` carries `lifetime_writes_total`, `writes_per_day_30d` and `lifetime_warning` [P0 fix] (#5656).
+- Write-budget shadow: the `write_budget_shadow` day figures gain `scenarios.limit_16`, the same six figures at a fixed daily budget of 16 writes (`SCENARIO_DAILY_BUDGET`), independent of the live `FINANCIAL_MAX_WRITES_PER_DAY` (diagnostics only, steers nothing) [shadow] (#5657).
+- Option `estimated_price_cap` (advanced options), default off and not switched on by a migration [off by default]: plumbing of the option to the optimizer problem (#5661), the pure helper `cap_estimated_prices` with unit tests (#5662), its application to estimated quarter prices with night-fixture and regression tests (#5663), docs in English and Dutch (#5666).
+- Estimated-price cap shadow figure in `insight.price_fill`, always computed and never steering the optimizer [shadow] (#5664).
+- Read-only `price_estimate_check` diagnostics block: estimated price versus the later published price, and grid charging on estimated quarters [shadow] (#5665).
+
+### Changed
+
+- Backup reserve writer: the daily financial write budget is raised from 4 to 16 and the raise budget from 6 to 16 (D-0607), so 15 plan slots remain and one write stays reserved for the restore. The emergency path keeps 6 writes per day; the 15-minute interval and the permanent 10 % floor are unchanged [P0 fix] (#5655).
+- Sensors `battery_grid_charged_today` and `battery_pv_charged_today` report 0 kWh instead of unknown at the local day rollover, until the first quarter of the new day is recorded; only when the newest register entry is exactly yesterday's, so a stalled register stays unknown [P0 fix] (#5659).
+- Sensor `net_return_after_wear`: the bulky six-figure reason text (`..._reason`, per-regime `..._reason` and `..._reason_code`) and the gap edges (`..._missing_first`, `..._missing_last`) are live-only and no longer recorded, so the recorded attributes stay under the 16384-byte recorder limit. Every key stays on the live state and in diagnostics [P0 fix] (#5660).
+
 ## [1.0.0-beta.125]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.125.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.125.md). Publish as a pre-release (`prerelease` true, not Latest).
@@ -34,6 +52,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.124.md`](docs/ems-ng/
 ### Added
 
 - Mode: off by default (option `terminal_outlook_net_load` and `terminal_daytype_shadow`, constants `CONF_TERMINAL_OUTLOOK_NET_LOAD` and `CONF_TERMINAL_DAYTYPE_SHADOW`, advanced options). Plumbing only (#5570): both keys are new and default to False, nothing reads them yet. Submitting the advanced form stores both as False; a later change of either DEFAULT needs the stored value changed through the options flow.
+- Mode: off by default (option `estimated_price_cap`, constant `CONF_ESTIMATED_PRICE_CAP`, advanced options). Plumbing only (#5661): the key is new and defaults to False, nothing reads it yet. New default of the `advanced` form: `estimated_price_cap` (False); submitting the form stores it as False, so a later change of the DEFAULT needs the stored value changed through the options flow.
 - Terminal-value outlook: with option `terminal_outlook_net_load` on, the later-price outlook uses the PV-uncovered (net) load. Off by default, no effect while off (#5601, #5599).
 - Terminal-value diagnostics: `plan_terminal_detail` shows the outlook price and the clamp (#5603). Diagnostics only.
 - Terminal-value shadow: with option `terminal_daytype_shadow` on, diagnostics record a day-type (weekend) shadow correction of the terminal slope. Shadow only, the plan is unchanged (#5604).
