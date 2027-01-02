@@ -454,8 +454,10 @@ def suppress_charge_rows_near_full(
     ``NEAR_FULL_SUPPRESS_HEADROOM_KWH`` and holds until it reaches
     ``NEAR_FULL_RELEASE_HEADROOM_KWH``. A row is suppressed when it is an
     executable grid charge of at most ``NEAR_FULL_CHARGE_ROW_MAX_KWH`` of grid
-    energy; it becomes a hold row with ``GRID_CHARGE_BELOW_HEADROOM``. An unknown
-    SoC or capacity suppresses nothing and keeps the state.
+    energy, or of more grid energy than the headroom (the battery cannot take
+    it, so the row would never be executed); it becomes a hold row with
+    ``GRID_CHARGE_BELOW_HEADROOM``. An unknown SoC or capacity suppresses nothing
+    and keeps the state.
     """
     if (
         soc_pct is None
@@ -484,7 +486,11 @@ def suppress_charge_rows_near_full(
         if (
             r.action == ACTION_CHARGE
             and r.not_executable is None
-            and 0.0 < r.grid_authorised_kwh <= NEAR_FULL_CHARGE_ROW_MAX_KWH
+            and r.grid_authorised_kwh > 0.0
+            and (
+                r.grid_authorised_kwh <= NEAR_FULL_CHARGE_ROW_MAX_KWH
+                or r.grid_authorised_kwh > headroom
+            )
         )
         else r
         for r in rows

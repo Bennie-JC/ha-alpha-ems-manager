@@ -1383,7 +1383,7 @@ Criteria 1 tot en met 3 zijn vlaggen en tellers van de dagrecords; lees `null` a
 
 ## Waarom is een kleine netlading bij een bijna volle accu niet gepland?
 
-**Waarom staat een geplande netlaadkwartier als hold met `grid_charge_below_headroom`?** Met de optie `plan_rows_suppress_charge_near_full` aan (pagina *Regelmodus en toestemmingen*; Mode: off by default) maken de planreeks (`lp_series`-rijen, veld `reason`) en de gepubliceerde rijen van een grid_charge-rij van hoogstens 0,5 kWh een hold zolang de ruimte in de accu 1,0 kWh of minder is, en houden dat vol tot 1,25 kWh. Met de optie uit komt deze reden nooit voor.
+**Waarom staat een geplande netlaadkwartier als hold met `grid_charge_below_headroom`?** Met de optie `plan_rows_suppress_charge_near_full` aan (pagina *Regelmodus en toestemmingen*; Mode: off by default) maken de planreeks (`lp_series`-rijen, veld `reason`) en de gepubliceerde rijen van een grid_charge-rij van hoogstens 0,5 kWh, of met meer netenergie dan de ruimte, een hold zolang de ruimte in de accu 1,0 kWh of minder is, en houden dat vol tot 1,25 kWh. Met de optie uit komt deze reden nooit voor.
 
 ## Welke invoer gebruikte het EV-plan? (`ev_plan_inputs`-blok)
 
