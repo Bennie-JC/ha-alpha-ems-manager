@@ -401,6 +401,7 @@ from .sensor_provider import (
     six_figures_attributes,
     unavailable_reason,
     unconfirmed_components,
+    unrecorded_six_figure_attributes,
 )
 from .steering_status import (
     STATE_OPTIONS as STEERING_STATE_OPTIONS,
@@ -5131,6 +5132,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # Over the sealed days kept, so it can fall when the oldest day ages out.
         value_fn=_net_return_after_wear_value,
         attributes_fn=_net_return_after_wear_attributes,
+        # Bulky six-figure reason and gap text stays live-only (#5660).
+        unrecorded=True,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
@@ -7467,6 +7470,12 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
 #: largest nested blocks of ``economic_value`` (#531); both stay in the
 #: diagnostics download, and the flat ``realised_*`` projections stay recorded.
 #: ``lp_house_load_kw``: the LP load series on the expected-load sensors (#542).
+#: ``net_return_after_wear`` (#5660): the recorded attributes were over 16384
+#: bytes (36183 measured on a full fixture). The five largest families go:
+#: per-regime ``_reason`` 8135, ``_reason`` 4735, per-regime ``_reason_code``
+#: 3571, ``_missing_first`` 2946, ``_missing_last`` 2890 bytes; about 13.9 kB
+#: stay. All stay on the live state; names come from
+#: ``unrecorded_six_figure_attributes``.
 UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
     {
         "quarters",
@@ -7475,6 +7484,8 @@ UNRECORDED_ATTRIBUTES: frozenset[str] = frozenset(
         "prices",
         "lp_house_load_kw",
         "plan_vs_executed",
+        # net_return_after_wear (#5660): six-figure reasons and gap edges.
+        *unrecorded_six_figure_attributes(),
     }
 )
 

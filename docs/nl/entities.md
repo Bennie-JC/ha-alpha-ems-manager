@@ -880,6 +880,8 @@ de waarde kan dalen wanneer de oudste dag eruit schuift. The attributes `baselin
 
 Kerncijfer voor besparing per periode: dag `ng_net_return_today`, maand `ng_net_return_month`, totaal `net_return_after_wear`. Alle andere besparingscijfers zijn een ander niveau of een andere dagenset. Het diagnostiekblok `savings_definitions` toont dezelfde indeling als `headline_per_period`; de tabel staat in `docs/ems-ng/FINANCIAL_DEFINITIONS.md`.
 
+De attributen `<scope>_<figure>_reason`, `<scope>_<regime>_<figure>_reason`, `<scope>_<regime>_<figure>_reason_code`, `<scope>_<figure>_missing_first` en `<scope>_<figure>_missing_last` (en `today_<figure>_reason`) zijn alleen live: ze staan op de status maar worden niet opgeslagen in de recorder, zodat de opgeslagen attributen onder de recorderlimiet van 16384 bytes blijven. Ze ontbreken in geschiedenisgrafieken en het langetermijnarchief; cijferwaarden, `_days_used` en `<scope>_<figure>_reason_code` blijven wel opgeslagen.
+
 De attributen `missing_days` (ISO-datums, oplopend, maximaal de 8 meest recente) en `missing_days_total` noemen de kalenderdagen binnen het opgeslagen bereik zonder financiële dagrij; leeg / 0 zonder gaten. De attributen `unfigured_days` (ISO-datums, oplopend, maximaal de 8 meest recente) en `unfigured_days_total` noemen de dagen met een rij maar zonder `actual_net_cost_eur`-cijfer; leeg / 0 zonder zulke rijen. Zo'n ontbrekende dag wordt, als het kan, één keer per lokale dag uit recorderstatistieken herbouwd (label `reconstructed`, een schatting); zie [Diagnostics](diagnostics.md).
 
 `sensor.alpha_ems_payback_total` — **dagen**
