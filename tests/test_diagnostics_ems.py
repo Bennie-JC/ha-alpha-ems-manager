@@ -2425,3 +2425,20 @@ def test_write_budget_shadow_block_carries_exactly_the_documented_keys() -> None
         "financial_raise_min_benefit_floor": True,
         "release_last_slot_without_night_charge": False,
     }
+
+
+async def test_price_estimate_check_block_is_reported(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price_estimate_check"]
+    assert set(block) == {
+        "days",
+        "mean_bias_eur_kwh",
+        "estimated_quarters",
+        "grid_import_kwh_on_estimated",
+        "reason",
+        "rows",
+    }
+    assert len(block["rows"]) <= 14
+    json.dumps(block)
