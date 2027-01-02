@@ -78,6 +78,8 @@ from .alphaess_device import (
     DISPATCH_PV_SWITCH,
     EPS_SAFE_SOURCE_UNPROVEN,
     FAMILIES,
+    SENSOR_BATTERY_TOTAL_CHARGE,
+    SENSOR_BATTERY_TOTAL_DISCHARGE,
     SENSOR_DISPATCH_START,
     SERVICE_TURN_ON,
     CommandStep,
@@ -870,6 +872,7 @@ from .ems.insight.correction_overlay import (
     REASON_FILE_INVALID,
     load_overlay_file,
 )
+from .ems.insight.counter_samples import CounterSamples
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
     CycleState,
@@ -4481,6 +4484,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.capacity_trend = CapacityTrendState()
         self.advice_state = AdviceState()
         self.reserve_raise = ReserveRaiseState()
+        self.counter_samples = CounterSamples()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         #: Why this setup ran (see reload_reason.py); display only.
@@ -6226,6 +6230,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.reserve_raise = ReserveRaiseState.from_dict(
             self.runtime_store.get("reserve_raise")
+        )
+        self.counter_samples = CounterSamples.from_dict(
+            self.runtime_store.get("battery_counter_samples")
         )
         _restore_backup_reserve(self)
         await self.evidence_store.async_load()
@@ -18822,10 +18829,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
 
+    def _sample_battery_counters(self, now: datetime) -> None:
+        """Sample the inverter energy counters; persist only when one was added.
+
+        Read only: changes no plan, decision or inverter command. A missing,
+        unavailable, unknown or non-numeric entity is skipped.
+        """
+        changed = False
+        for entity_id in (SENSOR_BATTERY_TOTAL_CHARGE, SENSOR_BATTERY_TOTAL_DISCHARGE):
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in ("unavailable", "unknown", ""):
+                continue
+            try:
+                value = float(state.state)
+            except (TypeError, ValueError):
+                continue
+            if self.counter_samples.add(entity_id, now, value):
+                changed = True
+        if changed:
+            self.runtime_store.set_section(
+                "battery_counter_samples", self.counter_samples.to_dict()
+            )
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
         self.last_refresh_at = now
+        self._sample_battery_counters(now)
         # Names the cadence last entered, which is exact except while a solve is in
         # flight and the tick runs inside it. ``seq`` is the ordering authority.
         self._lifecycle_cadence = CADENCE_QUARTER_REFRESH
