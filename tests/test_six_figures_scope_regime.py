@@ -69,13 +69,13 @@ def test_last_year_keeps_2026_value_after_new_year() -> None:
     assert attrs["last_year_regime"] == NET
 
 
-def test_lifetime_takes_latest_regime_and_lists_both() -> None:
-    """AC-2."""
+def test_lifetime_sums_all_regimes_and_lists_both() -> None:
+    """Lifetime is 2026 + 2027 (5.0 + 1.5); per-regime keys are unchanged."""
     attrs = flat_six_figures(_six("2-1"))
     assert attrs["lifetime_regime"] == POST
     assert attrs["lifetime_regimes"] == [NET, POST]
     for name in SIX_FIGURE_NAMES:
-        assert attrs[f"lifetime_{name}"] == 1.5
+        assert attrs[f"lifetime_{name}"] == 6.5
         assert attrs[f"lifetime_{NET}_{name}"] == 5.0
         assert attrs[f"lifetime_{POST}_{name}"] == 1.5
 
@@ -178,3 +178,42 @@ def test_today_net_return_is_the_cash_result_of_the_running_day() -> None:
     assert prov["values"]["net_return_eur"] != pytest.approx(net.total_eur)
     attrs = flat_six_figures(_six("1-1"), prov)
     assert attrs["today_net_return_eur"] == pytest.approx(2.5)
+
+
+def _life(**figs: dict) -> dict:
+    return {"by_regime": {NET: figs["net"], POST: figs["post"]}}
+
+
+def _fig(value, used, days=None, reason=None) -> dict:
+    return {"value": value, "days_used": used, "reason": reason, "unit": "EUR"}
+
+
+def test_lifetime_sums_values_days_used_and_days_total() -> None:
+    """Theoretical and realised figures alike; days are summed too."""
+    net = {n: _fig(10.0, 3) for n in SIX_FIGURE_NAMES} | {"days": 3}
+    post = {n: _fig(2.5, 2) for n in SIX_FIGURE_NAMES} | {"days": 2}
+    attrs = flat_six_figures({"lifetime": _life(net=net, post=post)})
+    for name in SIX_FIGURE_NAMES:
+        assert attrs[f"lifetime_{name}"] == 12.5
+        assert attrs[f"lifetime_{name}_days_used"] == 5
+        assert attrs[f"lifetime_{NET}_{name}"] == 10.0
+        assert attrs[f"lifetime_{POST}_{name}"] == 2.5
+    assert attrs["lifetime_days_total"] == 5
+    cell = next(
+        c
+        for c in attrs["cells"]
+        if c["scope"] == "lifetime" and c["figure"] == "net_return_eur"
+    )
+    assert cell["value"] == 12.5
+
+
+def test_lifetime_figure_missing_in_one_regime_is_none_with_reason() -> None:
+    net = {n: _fig(10.0, 3) for n in SIX_FIGURE_NAMES} | {"days": 3}
+    post = {n: _fig(2.5, 2) for n in SIX_FIGURE_NAMES} | {"days": 2}
+    post["solar_benefit_eur"] = _fig(None, 0, reason="missing input: x")
+    attrs = flat_six_figures({"lifetime": _life(net=net, post=post)})
+    assert attrs["lifetime_solar_benefit_eur"] is None
+    assert attrs["lifetime_solar_benefit_eur_reason"] == "missing input: x"
+    assert attrs["lifetime_solar_benefit_eur_reason_code"]
+    assert attrs["lifetime_net_return_eur"] == 12.5
+    assert attrs["lifetime_solar_benefit_eur_days_used"] == 3
