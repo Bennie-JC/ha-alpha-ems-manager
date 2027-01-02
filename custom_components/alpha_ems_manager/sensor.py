@@ -90,6 +90,7 @@ from .activity import (
 )
 from .alphaess_device import DISPATCH_MODE_LABELS, GATED_DISPATCH_MODE_LABELS
 from .backup_reserve import reserve_holds_soc
+from .boiler_write import boiler_control_status
 from .const import (
     ACCOUNTING_BASIS_LP,
     BATTERY_KW_PRECISION,
@@ -4681,14 +4682,25 @@ def _payback_shadow_value(key: str) -> Callable[[AlphaEmsCoordinator], str | Non
 def _with_control_state(
     coordinator: AlphaEmsCoordinator, key: str, attrs: dict[str, Any]
 ) -> dict[str, Any]:
-    """Boiler only: ``control_state`` is ``active`` with the boiler permit on.
+    """Boiler only: ``control_state`` is ``shadow``, ``active`` or ``not_executed``.
 
-    Same check as ``boiler_write``. The heat pump has no permit key, so it gets
-    no control line.
+    Permit off is ``shadow`` (same check as ``boiler_write``). With the permit on
+    the writer outcome decides: ``active`` only for a written/unchanged last
+    result, otherwise ``not_executed`` (also when the writer cannot be read). The
+    heat pump has no permit key, so it gets no control line.
     """
     if key == SENSOR_PAYBACK_BOILER:
-        permit = entry_options(coordinator).get(CONF_PERMIT_BOILER) is True
-        attrs["control_state"] = "active" if permit else "shadow"
+        if entry_options(coordinator).get(CONF_PERMIT_BOILER) is not True:
+            attrs["control_state"] = "shadow"
+            return attrs
+        try:
+            status = boiler_control_status(
+                coordinator.ems_shadow.boiler_write, "planned", "active"
+            )
+            state = "active" if status.state == "active" else "not_executed"
+        except Exception:
+            state = "not_executed"
+        attrs["control_state"] = state
     return attrs
 
 
