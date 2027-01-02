@@ -65,7 +65,8 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "c2a4c52b1afeefad19e3daf0fd927ad3654787bdb103683fb98e43a63dcd840a"
+#: Updated for #5744: days cell shows the count for a fully covered period.
+FULL_HASH = "a10099e4a8e14b094cd7ab1fdd7f4a5c503ae3a684432b44a90ce3c8d05b5f52"
 
 
 class _Entry:
@@ -1688,7 +1689,7 @@ def _fin_attr(_entity, name):
         return "Some text"
     if name.endswith("_date") or name.endswith("_day"):
         return "2026-03-05"
-    if name.endswith("days") or name.endswith("_minutes"):
+    if name.endswith(("days", "_days_used", "_days_total", "_minutes")):
         return 3
     return 1.5
 
