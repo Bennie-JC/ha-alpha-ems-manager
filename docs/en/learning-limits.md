@@ -84,6 +84,11 @@ without a ratio per reason: `no_actual`, `no_plan`, `immature_addback`,
 and `provisional_verdict`: with 1 or 2 valid days the same median rule gives `consistent` or
 `suspect` as a labelled provisional reading, otherwise `null`. `verdict` and `reason` never
 change because of it; a provisional reading is diagnostics only and no control reads it.
+`rejected_detail` lists the last 7 rejected days (newest last) as `day`, `reason` and, for
+`no_actual` and `no_plan`, `quarters_planned` (plan quarters), `quarters_actual` (measured
+quarters, `null` for an old accumulator), `quarters_overlap` (quarters on both sides), `needed`
+(minimum overlap) and `n_expected` (quarters of the day). A day with `quarters_overlap` below
+`needed` shows which side is short. Diagnostics only.
 
 Coverage rule: a day gives a row when at least `ALIGNMENT_MIN_COVERAGE_QUARTERS` (88 of 96,
 scaled to 85 of 92 and 92 of 100 on DST days) quarters are present in both the LP series and

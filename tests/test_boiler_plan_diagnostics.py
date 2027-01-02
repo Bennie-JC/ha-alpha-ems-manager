@@ -94,8 +94,10 @@ def test_active_plan_with_rows_is_planned_through_the_real_solve() -> None:
     coord = _coord(SIGNAL, boiler=[0.0, 2.0, 2.0, 0.0] + [0.0] * 92)
     _solve(coord)
     block = _boiler_plan_report(coord)
-    assert block["state"] == "active"
-    assert block["reason"] == "planned"
+    # The writer never ran, so the plan is not executed (#5685).
+    assert block["state"] == "not_executed"
+    assert block["reason"] == "writer_never_ran"
+    assert block["plan_reason"] == "planned"
     assert block["rows"] == 2
     assert block["planned_kwh"] == pytest.approx(1.0)
     assert block["solver_status"] == "ok"

@@ -38,6 +38,14 @@ DOUBLE_COUNT_MIN_DAYS = 3
 AIRCO_IN_BASE_MIN_SHARE = 0.05
 AIRCO_IN_BASE_MIN_DAYS = DOUBLE_COUNT_MIN_DAYS
 #: Reasons a closed day gives no ratio (ties resolve in this order).
+REJECTED_DETAIL_CAP = 7
+REJECTION_DETAIL_KEYS = (
+    "quarters_planned",
+    "quarters_actual",
+    "quarters_overlap",
+    "needed",
+    "n_expected",
+)
 REJECTION_REASONS = (
     "no_actual",
     "no_plan",
@@ -317,6 +325,14 @@ def double_count_verdict(
         reason = item.get("reason") if hasattr(item, "get") else None
         if reason in counts:
             counts[reason] += 1
+    detail: list[dict[str, Any]] = []
+    for item in rejections or ():
+        if hasattr(item, "get") and item.get("reason") in counts:
+            entry = {"day": item.get("day"), "reason": item.get("reason")}
+            for key in REJECTION_DETAIL_KEYS:
+                if key in item:
+                    entry[key] = item[key]
+            detail.append(entry)
     listed = list(rows)
     ratios: list[float] = []
     for row in listed:
@@ -335,6 +351,7 @@ def double_count_verdict(
         "tolerance": {"centre": DOUBLE_COUNT_RATIO_CENTRE, "plus_minus": tolerance},
         "days_needed": min_days,
         "rejections": counts,
+        "rejected_detail": detail[-REJECTED_DETAIL_CAP:],
         "dominant_rejection": (
             max(counts, key=counts.__getitem__) if any(counts.values()) else None
         ),

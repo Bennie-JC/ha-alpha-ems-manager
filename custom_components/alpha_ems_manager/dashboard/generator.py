@@ -319,12 +319,13 @@ _PAYBACK_ROW = (
 )
 
 #: Boiler control line under the boiler payback row: the attribute
-#: ``control_state`` (``active`` / ``shadow``) of the payback sensor. Empty when
-#: the attribute is missing.
+#: ``control_state`` (``active`` / ``shadow`` / ``not_executed``) of the payback
+#: sensor. Empty when the attribute is missing.
 _PAYBACK_CONTROL_ROW = (
     "{% set cs = state_attr('@E@', 'control_state') -%}"
     "{% if cs == 'active' -%}**@LABEL@:** @ACTIVE@"
-    "{%- elif cs == 'shadow' -%}**@LABEL@:** @SHADOW@{%- endif %}"
+    "{%- elif cs == 'shadow' -%}**@LABEL@:** @SHADOW@"
+    "{%- elif cs == 'not_executed' -%}**@LABEL@:** @NOT_EXECUTED@{%- endif %}"
 )
 
 #: English prefix of the sensor reason when day rows are missing; the dates follow
@@ -2171,6 +2172,7 @@ def build_dashboard(
                         "E": entity,
                         "ACTIVE": t("payback_control_active"),
                         "SHADOW": t("payback_control_shadow"),
+                        "NOT_EXECUTED": t("payback_control_not_executed"),
                     },
                 )
             )

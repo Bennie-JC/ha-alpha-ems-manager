@@ -888,7 +888,9 @@ views:
 
         {% set cs = state_attr(''sensor.alpha_ems_payback_boiler'', ''control_state'')
         -%}{% if cs == ''active'' -%}**Boiler control:** Controlled{%- elif cs ==
-        ''shadow'' -%}**Boiler control:** Shadow mode{%- endif %}
+        ''shadow'' -%}**Boiler control:** Shadow mode{%- elif cs == ''not_executed''
+        -%}**Boiler control:** Not executed: the boiler writer has not written yet{%-
+        endif %}
 
 
         {% set rt = {''no_investment_configured'': ''No investment amount is configured,
