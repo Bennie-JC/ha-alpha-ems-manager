@@ -1336,6 +1336,22 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 
+def _row_has_soc_headroom(
+    row_kwh: float | None, soc: float | None, capacity_kwh: float | None
+) -> bool:
+    """Return whether the battery can take a charge row (same test as charge start).
+
+    Headroom must reach ``min(row kWh, CHARGE_START_MIN_HEADROOM_KWH)``. An unknown
+    SoC or an unknown or non-positive capacity counts as startable.
+    """
+    if soc is None or not capacity_kwh or capacity_kwh <= 0:
+        return True
+    needed = CHARGE_START_MIN_HEADROOM_KWH
+    if row_kwh is not None:
+        needed = min(row_kwh, needed)
+    return (100.0 - soc) / 100.0 * capacity_kwh >= needed
+
+
 def _post_stop_kind(reason: str | None) -> str:
     """Classify a stop reason for the shadow post-stop record (pure)."""
     if reason == EXECUTION_STOP_TIMER_NOT_REFRESHED:
@@ -15545,10 +15561,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for row in rows:
                 if row.start <= now < row.end:
                     if row.action == ACTION_CHARGE and row.not_executable is None:
+                        soc = self._read_soc_percent()
+                        # A nearly full battery cannot take the row: the missing
+                        # schedule row is then correct, so name the headroom.
+                        has_headroom = _row_has_soc_headroom(
+                            getattr(row, "battery_kwh", None),
+                            soc,
+                            getattr(self.config, "battery_capacity_kwh", None),
+                        )
                         self._note_charge_not_started(
-                            CHARGE_NOT_STARTED_NO_SCHEDULE_ROW,
+                            CHARGE_NOT_STARTED_NO_SCHEDULE_ROW
+                            if has_headroom
+                            else CHARGE_NOT_STARTED_NO_SOC_HEADROOM,
                             row.start,
-                            self._read_soc_percent(),
+                            soc,
                         )
                     return
         except Exception:  # diagnostics must never stop the refresh
@@ -15566,10 +15592,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             row = plan.row_covering(now)
             soc = self._read_soc_percent()
             capacity = getattr(self.config, "battery_capacity_kwh", None)
-            if row is None or soc is None or not capacity or capacity <= 0:
-                return True
-            headroom_kwh = (100.0 - soc) / 100.0 * capacity
-            if headroom_kwh >= min(row.battery_kwh, CHARGE_START_MIN_HEADROOM_KWH):
+            if row is None or _row_has_soc_headroom(row.battery_kwh, soc, capacity):
                 return True
             self._note_charge_not_started(
                 CHARGE_NOT_STARTED_NO_SOC_HEADROOM, row.start, soc

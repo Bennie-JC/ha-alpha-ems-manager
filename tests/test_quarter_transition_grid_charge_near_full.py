@@ -749,3 +749,50 @@ async def test_ab_disagreement_through_refresh_and_tick(
         assert not any(r in step.entity_id.lower() for r in ("0712", "084f", "0850"))
         if step.entity_id == DISPATCH_CUTOFF_SOC:
             assert float(step.value) >= configured_cutoff
+
+
+def _note_codes(soc, capacity, row_kwh=0.29):
+    """Run the real no-schedule-row note on doubles; return the recorded codes."""
+    start = _at(6, 0)
+    row = SimpleNamespace(
+        start=start,
+        end=start + timedelta(minutes=15),
+        action=ACTION_CHARGE,
+        not_executable=None,
+        battery_kwh=row_kwh,
+    )
+    notes: list = []
+    me = SimpleNamespace(
+        lp_plan_view=lambda: SimpleNamespace(
+            plan=SimpleNamespace(steps=(object(),)), anchor=start
+        ),
+        config=SimpleNamespace(allow_grid_charging=True, battery_capacity_kwh=capacity),
+        _note_charge_not_started=lambda *a: notes.append(a),
+        _read_soc_percent=lambda: soc,
+    )
+    original = coord_mod.plan_to_quarter_rows
+    coord_mod.plan_to_quarter_rows = lambda *_a, **_k: (row,)
+    try:
+        coord_mod.AlphaEmsCoordinator._note_planned_charge_without_row(me, _at(6, 5))
+    finally:
+        coord_mod.plan_to_quarter_rows = original
+    return [n[0] for n in notes]
+
+
+def test_planned_charge_on_full_battery_is_named_no_soc_headroom() -> None:
+    """AC-1: 98.8 % of 22.8 kWh leaves 0.27 kWh, under the row and under 1.0 kWh."""
+    assert _note_codes(98.8, CAPACITY_KWH) == [CHARGE_NOT_STARTED_NO_SOC_HEADROOM]
+
+
+def test_planned_charge_with_headroom_is_named_no_schedule_row() -> None:
+    """AC-2: ample headroom keeps the old code."""
+    assert _note_codes(50.0, CAPACITY_KWH) == [CHARGE_NOT_STARTED_NO_SCHEDULE_ROW]
+
+
+@pytest.mark.parametrize(
+    ("soc", "capacity"),
+    [(None, CAPACITY_KWH), (98.8, None), (98.8, 0), (98.8, -1.0)],
+)
+def test_unknown_soc_or_capacity_is_named_no_schedule_row(soc, capacity) -> None:
+    """AC-3: without both figures the battery counts as able to take the row."""
+    assert _note_codes(soc, capacity) == [CHARGE_NOT_STARTED_NO_SCHEDULE_ROW]
