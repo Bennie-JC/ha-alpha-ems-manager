@@ -53,6 +53,13 @@ REASON_UNKNOWN_FLOW = "unknown_flow"
 REASON_CATCHUP_WINDOW = "catchup_window_exceeded"
 REASON_SOC_UNVERIFIED = "soc_unverified"
 REASON_NOT_FED = "not_fed"
+#: Counter-delta fill: no usable counter for that direction / the counter
+#: samples do not reach the quarter end yet (a later pass may complete it).
+REASON_COUNTER_UNAVAILABLE = "counter_unavailable"
+REASON_COUNTER_PENDING = "counter_pending"
+#: ``source`` values of a record.
+SOURCE_METER = "meter"
+SOURCE_COUNTER_DELTA = "counter_delta"
 #: Writer guard: a record with unknown loss and no reason gets this code.
 REASON_MISSING = "reason_missing"
 
@@ -137,6 +144,9 @@ def build_allocation_record(
     soc_end_kwh: float | None = None,
     soc_start_source: str | None = None,
     soc_end_source: str | None = None,
+    counter_charge_kwh: float | None = None,
+    counter_discharge_kwh: float | None = None,
+    source: str = SOURCE_METER,
 ) -> dict:
     """Return the allocation record of one closed quarter (no side effects).
 
@@ -146,6 +156,10 @@ def build_allocation_record(
     and is stored unclamped. Inverter loss is not included. ``soc_source`` is
     ``nearest`` when either boundary SoC is the nearest sample within the bound,
     ``boundary`` when both are boundary samples, ``None`` when a SoC is unknown.
+
+    ``source`` says where the register figures come from (``meter`` or
+    ``counter_delta``); ``counter_charge_kwh`` and ``counter_discharge_kwh`` are
+    the raw counter estimates of the quarter (``None`` when not estimated).
     """
     reasons: list[str] = []
 
@@ -239,6 +253,13 @@ def build_allocation_record(
         "soc_end_kwh": soc_end,
         "loss_dc_kwh": loss,
         "soc_source": soc_source,
+        "source": source,
+        "counter_battery_charge_kwh": _r(counter_charge_kwh)
+        if _ok(counter_charge_kwh)
+        else None,
+        "counter_battery_discharge_kwh": _r(counter_discharge_kwh)
+        if _ok(counter_discharge_kwh)
+        else None,
         "regime": _regime(quarter_start),
         "reason": ",".join(dict.fromkeys(reasons)) or None,
     }
