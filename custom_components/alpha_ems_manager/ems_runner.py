@@ -6998,11 +6998,14 @@ class ShadowRunner:
     def _backfill_counter_quarters(
         self, coordinator: Any, now: datetime, tz: Any
     ) -> None:
-        """Complete ``counter_pending`` quarters once the counter catches up.
+        """Complete ``counter_pending`` and ``counter_unavailable`` quarters.
 
         Record only, once per closed quarter. The pending quarters are the
-        allocation records whose reason holds ``counter_pending``; the evidence
-        store is the only state, so a restart loses nothing. A quarter within
+        allocation records whose reason holds ``counter_pending`` or
+        ``counter_unavailable``; the evidence store is the only state, so a
+        restart loses nothing. A ``counter_unavailable`` record is retried only
+        inside the window and is not rewritten when its reason is unchanged. A
+        quarter within
         the last ``COUNTER_BACKFILL_WINDOW_QUARTERS`` is filled from the counter
         samples when they reach its end (a partly pending one stays
         replaceable); an older one still pending gets ``counter_unavailable``.
@@ -7031,13 +7034,16 @@ class ShadowRunner:
                 if not isinstance(old, dict):
                     continue
                 tokens = str(old.get("reason") or "").split(",")
-                if REASON_COUNTER_PENDING not in tokens:
+                pending = REASON_COUNTER_PENDING in tokens
+                if not (pending or REASON_COUNTER_UNAVAILABLE in tokens):
                     continue
                 if not (
                     is_reason_only(old) or old.get("source") == SOURCE_COUNTER_DELTA
                 ):
                     continue  # a booked record is never replaced
                 if age > COUNTER_BACKFILL_WINDOW_QUARTERS:
+                    if not pending:
+                        continue  # an expired record is left as it is
                     kept = [t for t in tokens if t and t != REASON_COUNTER_PENDING]
                     kept.append(REASON_COUNTER_UNAVAILABLE)
                     expired = {
@@ -7068,7 +7074,9 @@ class ShadowRunner:
                         steps["soc_start_source"],
                         steps["soc_end_source"],
                     )
-                elif REASON_COUNTER_PENDING not in _fill_reasons(fill):
+                elif REASON_COUNTER_PENDING not in _fill_reasons(
+                    fill
+                ) and _fill_reasons(fill) != old.get("reason"):
                     resolved = {**old, "reason": _fill_reasons(fill)}
                     evidence.merge_section(
                         day,

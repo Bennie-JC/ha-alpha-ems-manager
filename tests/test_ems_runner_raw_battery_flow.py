@@ -477,7 +477,7 @@ class _BackfillEvidence:
         return (section.get("quarters") or {}).get(start.strftime("%H:%M"))
 
 
-def _backfill_setup(*, booked: bool = False):
+def _backfill_setup(*, booked: bool = False, reason: str = "counter_pending"):
     from custom_components.alpha_ems_manager.alphaess_device import (
         SENSOR_BATTERY_TOTAL_CHARGE,
         SENSOR_BATTERY_TOTAL_DISCHARGE,
@@ -502,7 +502,7 @@ def _backfill_setup(*, booked: bool = False):
         rec = build_allocation_record(
             T0, None, None, None, buckets.BucketState(), None, None, None
         )
-        rec["reason"] = "counter_pending"
+        rec["reason"] = reason
     from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
         merge_allocation_quarter,
     )
@@ -581,6 +581,36 @@ def test_backfill_never_replaces_a_booked_record() -> None:
         runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=minutes), UTC)
     assert ev.quarter(T0) == before  # AC-5
     store.feed_quarter.assert_not_called()
+
+
+def test_backfill_retries_counter_unavailable_inside_the_window() -> None:
+    runner, coord, ev, store, add = _backfill_setup(reason="counter_unavailable")
+    add(15)  # AC-1: the samples now bracket the quarter
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=30), UTC)
+    rec = ev.quarter(T0)
+    assert rec["source"] == "counter_delta"
+    assert rec["counter_battery_charge_kwh"] == pytest.approx(0.5)
+    store.feed_quarter.assert_not_called()
+
+
+def test_backfill_leaves_old_counter_unavailable_untouched() -> None:
+    runner, coord, ev, _store, add = _backfill_setup(reason="counter_unavailable")
+    add(15)
+    ev.merge_section = MagicMock(wraps=ev.merge_section)  # AC-2
+    before = dict(ev.quarter(T0))
+    runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=75), UTC)
+    ev.merge_section.assert_not_called()
+    assert ev.quarter(T0) == before
+
+
+def test_backfill_does_not_rewrite_unchanged_counter_unavailable() -> None:
+    runner, coord, ev, _store, add = _backfill_setup(reason="counter_unavailable")
+    add(10)  # unfillable: samples stop short of the quarter end
+    ev.merge_section = MagicMock(wraps=ev.merge_section)  # AC-4
+    for minutes in (30, 45):
+        runner._backfill_counter_quarters(coord, T0 + timedelta(minutes=minutes), UTC)
+    ev.merge_section.assert_not_called()
+    assert ev.quarter(T0)["reason"] == "counter_unavailable"
 
 
 async def test_row_takes_counter_fill_from_the_allocation_record(hass: Any) -> None:
