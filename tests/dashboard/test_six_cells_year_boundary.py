@@ -250,9 +250,16 @@ def test_partial_coverage_cell_shows_day_set(lang: str, text: str) -> None:
     assert "days" not in cols["year"] and "dagen" not in cols["year"]
 
 
-@pytest.mark.parametrize("used", [15, None])
-def test_full_or_unknown_coverage_has_no_marker(used) -> None:
-    cols = _cols(_row("en", "net_return_eur", _days_attrs(used, 15)))
+@pytest.mark.parametrize(("lang", "text"), [("nl", "31 dagen"), ("en", "31 days")])
+def test_full_coverage_cell_shows_day_count(lang: str, text: str) -> None:
+    cols = _cols(_row(lang, "net_return_eur", _days_attrs(31, 31)))
+    for scope in ("month", "last_month", "lifetime"):
+        assert f"({text})" in cols[scope]
+        assert " of " not in cols[scope] and " van " not in cols[scope]
+
+
+def test_unknown_coverage_has_no_marker() -> None:
+    cols = _cols(_row("en", "net_return_eur", _days_attrs(None, 15)))
     assert " of " not in cols["month"] and " days" not in cols["month"]
     assert "(" not in cols["month"]
 
