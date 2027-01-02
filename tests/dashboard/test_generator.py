@@ -65,7 +65,7 @@ PV_ONLY = InstallationProfile(has_pv=True)
 #: Updated for #5545 and #5622: day, month and year net-return cards.
 #: Updated for #5546: battery return and wear as a Dutch markdown card.
 #: Updated for #5547: missing finance days line next to the six-figure card.
-FULL_HASH = "a7f306a90f0d9b449314696be23c2d2e9deefe07f044bb83740fc40721f94e00"
+FULL_HASH = "c2a4c52b1afeefad19e3daf0fd927ad3654787bdb103683fb98e43a63dcd840a"
 
 
 class _Entry:
@@ -796,7 +796,7 @@ def _cmp_text(attrs, language="en"):
     return _render(card["content"], {CMP_ENT: "1"}, {CMP_ENT: attrs})
 
 
-def test_comparison_card_month_and_year_with_difference_and_bar():
+def test_comparison_card_month_and_year_with_difference():
     card = _cmp_card(_build(FULL))
     assert card["type"] == "markdown"
     attrs = {
@@ -808,9 +808,9 @@ def test_comparison_card_month_and_year_with_difference_and_bar():
     text = _render(card["content"], {CMP_ENT: "1"}, {CMP_ENT: attrs})
     month, year = _cmp_rows(text, "Net return")
     cells = _cmp_cells(month)
-    assert cells[1:] == ["€\u00a014.80", "€\u00a010.00", "+€\u00a04.80 " + "█" * 6]
+    assert cells[1:] == ["€\u00a014.80", "€\u00a010.00", "+€\u00a04.80"]
     cells = _cmp_cells(year)
-    assert cells[1:] == ["€\u00a0100.00", "€\u00a0400.00", "-€\u00a0300.00 " + "█" * 2]
+    assert cells[1:] == ["€\u00a0100.00", "€\u00a0400.00", "\u2212€\u00a0300.00"]
     assert "| Figure | This month | Last month | Difference |" in text
     assert "| Figure | This year | Last year | Difference |" in text
     assert text.count("|---|---:|---:|---:|") == 4
@@ -823,7 +823,7 @@ def test_comparison_card_dutch_amounts():
         "nl",
     )
     cells = _cmp_cells(_cmp_rows(text, "Nettorendement")[0])
-    assert cells[1:] == ["€\u00a014,80", "€\u00a010,00", "+€\u00a04,80 " + "█" * 6]
+    assert cells[1:] == ["€\u00a014,80", "€\u00a010,00", "+€\u00a04,80"]
     assert "| Cijfer | Deze maand | Vorige maand | Verschil |" in text
 
 
@@ -847,9 +847,9 @@ def test_comparison_card_missing_negative_and_zero_values():
     cells = _cmp_cells(_cmp_rows(text, "Solar benefit")[0])
     assert cells[1:] == ["€\u00a00.00", "€\u00a00.00", "€\u00a00.00"]
     cells = _cmp_cells(_cmp_rows(text, "Battery benefit")[0])
-    assert cells[1:] == ["-€\u00a010.00", "€\u00a05.00", "-€\u00a015.00 " + "▒" * 6]
+    assert cells[1:] == ["\u2212€\u00a010.00", "€\u00a05.00", "\u2212€\u00a015.00"]
     cells = _cmp_cells(_cmp_rows(text, "EMS extra")[0])
-    assert cells[1:] == ["-€\u00a02.50", "-€\u00a05.00", "+€\u00a02.50 " + "▒" * 3]
+    assert cells[1:] == ["\u2212€\u00a02.50", "\u2212€\u00a05.00", "+€\u00a02.50"]
     bare = _render(_cmp_card(_build(FULL))["content"], {CMP_ENT: "unknown"}, {})
     assert len(_cmp_rows(bare, "Net return")) == 2
 
@@ -897,7 +897,7 @@ def test_comparison_card_legend_names_reason_in_dutch():
 def test_comparison_card_difference_and_legend_per_missing_side(attrs, diff, reason):
     text = _cmp_text(attrs)
     cells = _cmp_cells(_cmp_rows(text, "Net return")[0])
-    assert cells[3].split(" ")[0] == diff
+    assert cells[3] == diff
     if reason:
         assert reason in text
     else:
@@ -923,10 +923,9 @@ def test_comparison_card_rows_have_four_short_cells():
     month = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[0])
     assert month[1:] == [
         "€\u00a012,345.67",
-        "-€\u00a012,345.67",
-        "+€\u00a024,691.34 " + "█" * 6,
+        "\u2212€\u00a012,345.67",
+        "+€\u00a024,691.34",
     ]
-    # zero maximum: empty bar, no error
     year = _cmp_cells(_cmp_rows(_cmp_text(attrs), "Net return")[1])
     assert year[1:] == ["€\u00a00.00", "€\u00a00.00", "€\u00a00.00"]
 
@@ -1735,3 +1734,37 @@ def test_payback_row_dutch_decimal_comma_english_keeps_the_dot():
             c for c in _view_cards(config, "financial") if c.get("title") == title
         )
         assert expected in _render(card["content"], {boiler: "4.2"}, {boiler: {}})
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_comparison_rows_have_no_bar_and_unbreakable_amounts(lang):
+    attrs = {
+        "month_net_return_eur": 7.5,
+        "last_month_net_return_eur": 5,
+        "month_solar_benefit_eur": 1,
+        "last_month_solar_benefit_eur": 3,
+        "month_battery_benefit_eur": 2,
+        "last_month_battery_benefit_eur": 2,
+        "month_feed_in_revenue_eur": None,
+        "last_month_feed_in_revenue_eur": 4,
+        "year_net_return_eur": -1234.5,
+        "last_year_net_return_eur": 10,
+    }
+    text = _cmp_text(attrs, lang)
+    assert "█" not in text and "▒" not in text
+    amount = re.compile(r"[+\u2212]?€\u00a0[\d.,]+")
+    seen = set()
+    for line in text.splitlines():
+        if not line.startswith("|") or "€" not in line:
+            continue
+        for cell in _cmp_cells(line)[1:]:
+            if cell == DASH:
+                continue
+            assert amount.fullmatch(cell), cell
+            assert not re.search(r"[ \t-]", cell), cell
+            seen.add(cell[0])
+    assert {"+", "\u2212", "€"} <= seen
+    # a missing side keeps the en dash in the difference cell
+    label = "Feed-in revenue" if lang == "en" else None
+    if label:
+        assert _cmp_cells(_cmp_rows(text, label)[0])[3] == DASH
