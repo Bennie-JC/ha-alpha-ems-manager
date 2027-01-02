@@ -4189,6 +4189,22 @@ def _fill_reasons(fill: Any) -> str:
     return ",".join(dict.fromkeys(reasons))
 
 
+def _counter_detail(fill: Any) -> dict[str, str] | None:
+    """Sub-reason per direction that ended as ``counter_unavailable``, or None."""
+    detail = getattr(fill, "detail", None)
+    if not isinstance(detail, dict):
+        return None
+    out = {
+        name: sub
+        for name, sub, reason in (
+            ("charge", detail.get("charge"), fill.charge_reason),
+            ("discharge", detail.get("discharge"), fill.discharge_reason),
+        )
+        if sub and reason == REASON_COUNTER_UNAVAILABLE
+    }
+    return out or None
+
+
 def _fill_has_numbers(fill: Any) -> bool:
     """True when a counter fill holds a value for at least one direction."""
     return fill.charge_kwh is not None or fill.discharge_kwh is not None
@@ -6764,6 +6780,7 @@ class ShadowRunner:
                 discharge_kwh=values[1],
                 charge_reason=reasons[0],
                 discharge_reason=reasons[1],
+                detail=fill.detail,
             )
         except Exception:
             _LOGGER.debug("Counter fill failed", exc_info=True)
@@ -6980,6 +6997,9 @@ class ShadowRunner:
                         [*(record["reason"] or "").split(","), *fill_reasons.split(",")]
                     )
                 ).strip(",")
+            detail = None if fill is None else _counter_detail(fill)
+            if detail:
+                record["counter_detail"] = detail
             local = start.astimezone(tz if tz is not None else UTC)
             day, key = local.date().isoformat(), local.strftime("%H:%M")
             current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)
@@ -7078,6 +7098,11 @@ class ShadowRunner:
                     fill
                 ) and _fill_reasons(fill) != old.get("reason"):
                     resolved = {**old, "reason": _fill_reasons(fill)}
+                    detail = _counter_detail(fill)
+                    if detail:
+                        resolved["counter_detail"] = detail
+                    else:
+                        resolved.pop("counter_detail", None)
                     evidence.merge_section(
                         day,
                         SECTION_BATTERY_ALLOCATION,
@@ -7143,6 +7168,9 @@ class ShadowRunner:
             record["reason"] = ",".join(
                 dict.fromkeys([*(record["reason"] or "").split(","), extra])
             ).strip(",")
+        detail = _counter_detail(fill)
+        if detail:
+            record["counter_detail"] = detail
         local = start.astimezone(tz if tz is not None else UTC)
         day, key = local.date().isoformat(), local.strftime("%H:%M")
         current = (evidence.get_day(day) or {}).get(SECTION_BATTERY_ALLOCATION)

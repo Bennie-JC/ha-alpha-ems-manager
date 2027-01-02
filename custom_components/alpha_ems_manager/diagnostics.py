@@ -31,6 +31,10 @@ from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
 from .alphaess_adapter import read_snapshot
+from .alphaess_device import (
+    SENSOR_BATTERY_TOTAL_CHARGE,
+    SENSOR_BATTERY_TOTAL_DISCHARGE,
+)
 from .backup_reserve import (
     FINANCIAL_CHARGE_PROTECT_WRITES,
     FINANCIAL_HOLD_MIN_BENEFIT_EUR,
@@ -5723,6 +5727,31 @@ def _known_kwh(value: Any) -> bool:
     )
 
 
+def _counter_samples_block(coordinator: Any) -> dict[str, dict[str, Any]]:
+    """Sample count and oldest / newest timestamp per battery energy counter.
+
+    Read-only and never raises; no raw counter values. An empty or missing
+    buffer gives ``count`` 0 with ``oldest`` / ``newest`` ``None``.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for name, entity in (
+        ("charge", SENSOR_BATTERY_TOTAL_CHARGE),
+        ("discharge", SENSOR_BATTERY_TOTAL_DISCHARGE),
+    ):
+        count, oldest, newest = 0, None, None
+        try:
+            buffer = getattr(coordinator, "counter_samples", None)
+            rows = [] if buffer is None else list(buffer.samples(entity))
+            if rows:
+                count = len(rows)
+                oldest = rows[0][0].isoformat()
+                newest = rows[-1][0].isoformat()
+        except Exception:
+            count, oldest, newest = 0, None, None
+        out[name] = {"count": count, "oldest": oldest, "newest": newest}
+    return out
+
+
 def _battery_flow_register_block(
     coordinator: Any, now: datetime | None = None
 ) -> dict[str, Any]:
@@ -5787,6 +5816,7 @@ def _battery_flow_register_block(
         "field_reasons": {},
         "days": [],
         "days_truncated": False,
+        "counter_samples": _counter_samples_block(coordinator),
     }
     try:
         store = getattr(coordinator, "evidence_store", None)

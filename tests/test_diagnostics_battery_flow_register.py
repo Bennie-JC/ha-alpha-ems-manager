@@ -111,6 +111,53 @@ def test_missing_evidence_store_does_not_raise() -> None:  # AC-3
     assert all(block[name] is None for name in BATTERY_FLOW_REGISTER_FIELDS)
 
 
+def test_counter_samples_empty_and_filled_buffer() -> None:  # AC-2
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        SENSOR_BATTERY_TOTAL_CHARGE,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.counter_samples import (
+        CounterSamples,
+    )
+
+    empty = _battery_flow_register_block(
+        SimpleNamespace(evidence_store=None, counter_samples=CounterSamples()), NOW
+    )["counter_samples"]
+    assert empty == {
+        "charge": {"count": 0, "oldest": None, "newest": None},
+        "discharge": {"count": 0, "oldest": None, "newest": None},
+    }
+    buf = CounterSamples()
+    t0 = NOW.astimezone(ZoneInfo("UTC"))
+    buf.add(SENSOR_BATTERY_TOTAL_CHARGE, t0, 1.0)
+    buf.add(SENSOR_BATTERY_TOTAL_CHARGE, t0 + timedelta(minutes=5), 2.0)
+    block = _battery_flow_register_block(
+        SimpleNamespace(evidence_store=FakeEvidence({}, None), counter_samples=buf),
+        NOW,
+    )["counter_samples"]
+    assert block["charge"] == {
+        "count": 2,
+        "oldest": t0.isoformat(),
+        "newest": (t0 + timedelta(minutes=5)).isoformat(),
+    }
+    assert block["discharge"]["count"] == 0
+
+
+def test_counter_samples_missing_or_failing_buffer_does_not_raise() -> None:  # AC-6
+    none = {"count": 0, "oldest": None, "newest": None}
+    expected = {"charge": none, "discharge": none}
+    assert (
+        _battery_flow_register_block(SimpleNamespace(), NOW)["counter_samples"]
+        == expected
+    )
+    boom = SimpleNamespace(samples=lambda _name: 1 / 0)
+    assert (
+        _battery_flow_register_block(SimpleNamespace(counter_samples=boom), NOW)[
+            "counter_samples"
+        ]
+        == expected
+    )
+
+
 def test_failing_store_does_not_raise() -> None:  # AC-3
     class Boom:
         def get_day(self, day):
@@ -241,6 +288,11 @@ def test_days_fields_are_documented_in_en_and_nl() -> None:  # AC-8
             "battery_to_grid_kwh",
             "battery_to_house_kwh",
             "discharge_quarters_recorded",
+            "counter_samples",
+            "counter_detail",
+            "counter_missing",
+            "counter_gap",
+            "counter_reset",
         ):
             assert f"`{name}`" in text, (doc, name)
 
