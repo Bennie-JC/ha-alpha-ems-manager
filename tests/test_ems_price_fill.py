@@ -673,3 +673,70 @@ def test_runner_price_fill_reports_the_forecast_mode(monkeypatch):
     assert runner.price_fill["forecast_mode"] == "none"
     assert runner.price_fill["forecast_history_days"] is None
     assert runner.price_fill["forecast_quality"] is None
+
+
+def _shadow_series(published: float, estimated: float, n_pub=96, n_est=96):
+    return [published] * n_pub + [estimated] * n_est
+
+
+def test_shadow_figures_for_96_published_and_96_estimated():
+    from custom_components.alpha_ems_manager.ems.forecast.estimated_cap import (
+        estimated_cap_shadow,
+    )
+
+    shadow = estimated_cap_shadow(_shadow_series(0.2732, 0.3285), 96)
+    assert shadow == {
+        "estimated_quarters": 96,
+        "estimated_mean_eur_kwh": 0.3285,
+        "capped_mean_eur_kwh": 0.2732,
+        "reference_mean_eur_kwh": 0.2732,
+        "quarters_lowered": 96,
+    }
+
+
+def test_shadow_is_none_without_estimated_quarters_and_scalar_only():
+    import json
+
+    from custom_components.alpha_ems_manager.ems.forecast.estimated_cap import (
+        estimated_cap_shadow,
+    )
+
+    assert estimated_cap_shadow([0.2] * 96, 96) is None
+    assert estimated_cap_shadow([], 0) is None
+    # No published reference one day earlier: nothing lowered, no reference mean.
+    short = estimated_cap_shadow([0.2] * 20 + [0.4] * 10, 20)
+    assert short["reference_mean_eur_kwh"] is None
+    assert short["quarters_lowered"] == 0
+    assert short["capped_mean_eur_kwh"] == short["estimated_mean_eur_kwh"] == 0.4
+    assert all(not isinstance(v, (list, dict)) for v in short.values())
+    json.dumps(short)
+
+
+@pytest.mark.usefixtures("no_registry_cache")
+@pytest.mark.parametrize("cap", [False, True])
+def test_runner_reports_the_same_shadow_with_the_option_on_and_off(monkeypatch, cap):
+    import asyncio
+
+    from .test_ems_shadow_runner import _coordinator
+
+    coord = _coordinator()
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
+    coord.config = SimpleNamespace(
+        **{**CONFIG_FIELDS, **TARIFF, "estimated_price_cap": cap}
+    )
+    coord.ems_learned = LearnedState()
+    monkeypatch.setattr(ems_runner, "async_call_later", lambda *a, **k: lambda: None)
+    runner = coord.ems_shadow
+    asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(150)))
+    shadow = runner.price_fill["estimated_cap_shadow"]
+    assert shadow["estimated_quarters"] == runner.price_fill["filled_quarters"]
+    assert shadow["estimated_quarters"] == MAX_STEPS - 150
+    assert shadow["quarters_lowered"] >= 0
+    assert shadow["capped_mean_eur_kwh"] <= shadow["estimated_mean_eur_kwh"]
+    # Option on or off, the same figures: keep them for the comparison below.
+    _SHADOWS[cap] = shadow
+    if len(_SHADOWS) == 2:
+        assert _SHADOWS[True] == _SHADOWS[False]
+
+
+_SHADOWS: dict = {}

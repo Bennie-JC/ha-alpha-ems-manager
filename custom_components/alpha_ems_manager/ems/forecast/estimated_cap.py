@@ -49,3 +49,40 @@ def cap_estimated_prices(
             capped[i] = ref
             n_capped += 1
     return capped, n_capped
+
+
+def _mean4(values: Sequence[float]) -> float | None:
+    finite = [v for v in values if math.isfinite(v)]
+    return round(sum(finite) / len(finite), 4) if finite else None
+
+
+def estimated_cap_shadow(
+    imports: Sequence[float],
+    supplier_steps: int,
+    steps_per_day: int = 96,
+) -> dict[str, float | int | None] | None:
+    """Read-only figures of what the cap would do on the UNCAPPED series.
+
+    Scalars only, rounded to 4 decimals. ``None`` when there are no estimated
+    quarters. ``reference_mean_eur_kwh`` is the mean of the published day-earlier
+    prices that serve as reference (``None`` when no estimated quarter has one).
+    It steers nothing, whether the option is on or off.
+    """
+    n = len(imports)
+    steps = min(max(int(supplier_steps), 0), n)
+    if steps >= n:
+        return None
+    estimated = list(imports[steps:])
+    capped, lowered = cap_estimated_prices(imports, steps, steps_per_day)
+    refs = [
+        imports[i - steps_per_day]
+        for i in range(steps, n)
+        if 0 <= i - steps_per_day < steps
+    ]
+    return {
+        "estimated_quarters": len(estimated),
+        "estimated_mean_eur_kwh": _mean4(estimated),
+        "capped_mean_eur_kwh": _mean4(capped[steps:]),
+        "reference_mean_eur_kwh": _mean4(refs),
+        "quarters_lowered": lowered,
+    }
