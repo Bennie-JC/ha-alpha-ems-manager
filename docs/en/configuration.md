@@ -720,7 +720,7 @@ A too high minimum also suppresses small, economic exports. Only the published e
 
 | | |
 |---|---|
-| **OFF** | As before: when the boundary refresh leaves no schedule row for the running quarter, no quarter opens and the planned grid charge is filed as `no_schedule_row`. |
+| **OFF** | As before: when the boundary refresh leaves no schedule row for the running quarter, no quarter opens and the planned grid charge is filed as `no_schedule_row`, or as `no_soc_headroom` when the battery has no room for it. |
 | **ON** | When the published target is an executable `grid_charge` covering now and the frozen schedule has no executable row for it, one row is admitted from that same target. SoC headroom and the safety guards still decide whether it starts and name a refusal if not. |
 
 Reserve floor, the inverter's own 10 % discharge cutoff and the inverter registers are never changed.
