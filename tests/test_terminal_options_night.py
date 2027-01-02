@@ -7,7 +7,6 @@ through the real coordinator twice: once with ``terminal_outlook_net_load`` and
 entry options and once with all stored as False. Both runs must give
 identical battery charge/discharge/hold rows, identical ``holds_from_rows``
 output and identical backup-reserve writes.
-writes.
 The options are plumbing only: nothing reads them yet.
 """
 
