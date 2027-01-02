@@ -1279,6 +1279,78 @@ def _scope_regime(six: dict[str, Any], scope: str) -> str | None:
     )
 
 
+def _sum_regime_blocks(blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    """One block holding the sum over ``blocks`` (the regimes of a scope).
+
+    A figure is summed only when every regime block holds a value for it;
+    otherwise it is ``None`` with the reason of the first regime that lacks it,
+    never a partial sum presented as complete. ``days_used`` and ``days`` are
+    summed. A single block is returned unchanged.
+    """
+    if len(blocks) == 1:
+        return blocks[0]
+    days = [b.get("days") for b in blocks]
+    out: dict[str, Any] = {
+        "days": (
+            sum(d for d in days if isinstance(d, (int, float)))
+            if all(isinstance(d, (int, float)) for d in days)
+            else None
+        )
+    }
+    for name in SIX_FIGURE_NAMES:
+        figs = [b.get(name) for b in blocks]
+        if not all(isinstance(f, dict) for f in figs):
+            continue
+        used = [f.get("days_used") for f in figs]
+        firsts = [f["missing_first"] for f in figs if f.get("missing_first")]
+        lasts = [f["missing_last"] for f in figs if f.get("missing_last")]
+        summed: dict[str, Any] = {
+            "unit": figs[0].get("unit"),
+            "days_used": (
+                sum(used) if all(isinstance(u, (int, float)) for u in used) else None
+            ),
+            "missing_first": min(firsts) if firsts else None,
+            "missing_last": max(lasts) if lasts else None,
+        }
+        values = [f.get("value") for f in figs]
+        if all(isinstance(v, (int, float)) for v in values):
+            summed["value"] = sum(values)
+        else:
+            lacking = next(f for f in figs if f.get("value") is None)
+            summed["value"] = None
+            summed["reason"] = lacking.get("reason") or "no value"
+        if name == "battery_loss_eur":
+            summed["partial"] = any(f.get("partial") for f in figs)
+            summed["basis"] = figs[0].get("basis")
+            comps: dict[str, Any] = {}
+            for comp, info in (figs[0].get("components") or {}).items():
+                vals = [((f.get("components") or {}).get(comp) or {}) for f in figs]
+                cvals = [v.get("value") for v in vals]
+                comps[comp] = {
+                    "position": info.get("position"),
+                    "value": (
+                        sum(cvals)
+                        if all(isinstance(v, (int, float)) for v in cvals)
+                        else None
+                    ),
+                }
+            summed["components"] = comps
+        out[name] = summed
+    return out
+
+
+def _scope_block(six: dict[str, Any], scope: str) -> dict[str, Any]:
+    """Block that fills the unprefixed keys of ``scope``.
+
+    Lifetime is the sum over all its regimes (2026 + 2027); every other scope
+    takes the block of its own regime (``_scope_regime``), never a sum.
+    """
+    by_regime = (six.get(scope) or {}).get("by_regime") or {}
+    if scope == "lifetime" and by_regime:
+        return _sum_regime_blocks([b or {} for b in by_regime.values()])
+    return by_regime.get(_scope_regime(six, scope)) or {}
+
+
 #: Suffixes of the six-figure attribute families kept out of the recorder (see
 #: ``unrecorded_six_figure_attributes``).
 _UNRECORDED_FIGURE_SUFFIXES: tuple[str, ...] = (
@@ -1321,7 +1393,9 @@ def flat_six_figures(
 
     The unprefixed keys of each scope take the block of that scope's own regime
     (``<scope>_regime``, see ``_scope_regime``), so a period that lies in an
-    older regime (``last_year`` on 1-1) keeps its value. ``six_figures_regime``
+    older regime (``last_year`` on 1-1) keeps its value. ``lifetime_<figure>``
+    is the exception: it sums all regimes of the lifetime scope (None with a
+    reason when one regime lacks the figure). ``six_figures_regime``
     stays the regime of the first scope that holds a sealed day. Each scope
     also publishes every regime it covers under ``<scope>_<regime>_<figure>``
     and lists them in ``<scope>_regimes``.
@@ -1353,7 +1427,7 @@ def flat_six_figures(
     for scope in SIX_FIGURE_SCOPES:
         scope_regime = _scope_regime(six, scope)
         attrs[f"{scope}_regime"] = scope_regime
-        block = ((six.get(scope) or {}).get("by_regime") or {}).get(scope_regime) or {}
+        block = _scope_block(six, scope)
         scope_reason = (six.get(scope) or {}).get("reason") or (
             "no sealed day of the current regime in this period"
         )
@@ -1426,8 +1500,10 @@ def flat_six_figures(
         attrs["today_kind"] = "provisional"
         attrs["today_regime"] = usable.get("regime")
         attrs["today_incomplete_minutes"] = usable.get("incomplete_minutes")
+    life_block = _scope_block(six, "lifetime")
+    cell_six = {**six, "lifetime": {**lifetime, "by_regime": {regime: life_block}}}
     attrs["cells"] = build_cells(
-        six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, provisional
+        cell_six, regime, SIX_FIGURE_SCOPES, SIX_FIGURE_NAMES, provisional
     )
     return attrs
 

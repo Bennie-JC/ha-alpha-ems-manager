@@ -118,8 +118,8 @@ def _attrs(day: str) -> dict:
             last_month_regime="netting_2026",
             last_year_net_return_eur=100.0,
             last_year_regime="netting_2026",
-            # latest regime only, never 2026 + 2027
-            lifetime_net_return_eur=2.0,
+            # the lifetime sum: 2026 (100.0) + 2027 (2.0)
+            lifetime_net_return_eur=102.0,
             lifetime_regime="post_netting_2027",
         )
     return a
@@ -151,12 +151,11 @@ def test_ac1_last_year_shows_2026_amount_on_2_jan(lang: str) -> None:
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
-def test_ac2_lifetime_shows_latest_regime_not_a_sum(lang: str) -> None:
+def test_ac2_lifetime_shows_the_published_sum(lang: str) -> None:
     a = _attrs("2-1")
     cols = _cols(_row(lang, "net_return_eur", a))
     marker = titles.TITLES[lang]["six_regime_post_netting_2027"]
-    assert re.search(r"2[.,]00", cols["lifetime"])
-    assert "102" not in cols["lifetime"]
+    assert re.search(r"102[.,]00", cols["lifetime"])
     assert f"({marker})" in _heads(lang, a)["lifetime"]
     assert "(" not in cols["lifetime"]
 
