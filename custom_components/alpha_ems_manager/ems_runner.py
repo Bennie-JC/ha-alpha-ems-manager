@@ -305,7 +305,10 @@ from .ems.forecast.device_demand_resolve import (
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import apply_bias_factor, apply_intraday_factors
-from .ems.forecast.estimated_cap import cap_estimated_prices
+from .ems.forecast.estimated_cap import (
+    cap_estimated_prices,
+    estimated_cap_shadow,
+)
 from .ems.forecast.holidays import is_dutch_public_holiday
 from .ems.forecast.load import BiasCorrectedLoadForecaster
 from .ems.forecast.load_components import (
@@ -5475,6 +5478,13 @@ class ShadowRunner:
         self.price_fill["prices_estimated"] = filled > 0
         self.price_fill["first_estimated_start"] = (
             self.price_fill.get("forecast_first_start") if filled > 0 else None
+        )
+        # Read-only shadow of the estimated-price cap, from the uncapped series.
+        uncapped = tuple(getattr(snapshot, "imports_uncapped", ()) or ())
+        self.price_fill["estimated_cap_shadow"] = (
+            estimated_cap_shadow(uncapped, len(uncapped) - filled)
+            if filled > 0 and len(uncapped) == len(snapshot.price_low_confidence)
+            else None
         )
         self.input_guard = input_guard(snapshot)
         self.tariff_assessment = TariffAssessment(

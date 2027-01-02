@@ -1164,6 +1164,10 @@ Keys: `resolved_level` (the reserve percent the reserve system resolved), `targe
 
 `reason` is `option_off`, `no_hub`, `armed`, or after a failed check `readback_mismatch` (the read-back differs from the written level) or `pending_interval`, `pending_daily_cap`, `pending_budget_for_increase` or `pending_outage` (a change waits), `readback_mismatch_flag_off` (the same, with the time-period flag off: the inverter probably ignored the write). On a mismatch nothing more is written until the target changes. The counters survive a restart. `financial_write_summary` also carries `unprotected_holds`: the planned financial holds of today that were not written (the last 10, each counted once per reason and window), each with `reason` (for example `pending_daily_cap`, `pending_interval`, `hold_budget_spent`), `window_until`, `estimated_loss_eur` (the benefit estimate in four decimals, never a rounded-down 0: `null` when unknown or not positive) and `estimated_loss_reason` (`null`, `benefit_unknown` or `benefit_not_positive`). It is empty after the day roll and not stored over a restart.
 
+## What would the estimated-price cap do? (`insight.price_fill.estimated_cap_shadow`)
+
+`insight.price_fill.estimated_cap_shadow` is a read-only shadow of the estimated-price cap. It is always computed, whether the `estimated_price_cap` option is on or off, and it steers nothing. It is computed from the uncapped price series, never from the series the plan uses. It holds scalars only: `estimated_quarters` (locally estimated quarters in the horizon), `estimated_mean_eur_kwh` (their mean price), `capped_mean_eur_kwh` (the mean after the cap, at most the estimated mean), `reference_mean_eur_kwh` (the mean of the published day-earlier prices the cap uses as reference; `null` when no estimated quarter has one) and `quarters_lowered` (how many quarters the cap would lower). Prices are rounded to 4 decimals. The whole block is `null` when there are no estimated quarters.
+
 ## Did the price cross-check run? (`price.provenance`)
 
 The current quarter of the price series is compared with the two live figures of
