@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.130]
+
+1.0.0-beta.130 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.130.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.130.md).
+
+### Fixed
+
+- Emergency EV fix (#5735): an Easee charger without any limit read-back entity no longer blocks live writes. The new option `ev_write_without_readback` (default off) accepts a live write whose service call succeeded, unverified.
+- The since-start six figures sum the 2026 and 2027 regimes instead of showing one regime only (#5740).
+
+### Changed
+
+- The month and year comparison table no longer overflows: the text bar is gone and each amount stays on one line (#5741).
+- The dashboard end-to-end screenshots of the financial view are taken at 390 and 1440 px (#5742).
+
 ## [1.0.0-beta.129]
 
 1.0.0-beta.129 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.129.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.129.md).
