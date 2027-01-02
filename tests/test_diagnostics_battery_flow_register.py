@@ -217,6 +217,12 @@ def test_fields_are_documented() -> None:  # AC-8
             "energy_gap_unreferenced_kwh",
             "energy_coverage_ratio",
             "energy_reference_quarters_unknown",
+            "discharge_energy_reference_kwh",
+            "discharge_energy_gap_kwh",
+            "discharge_energy_coverage_ratio",
+            "discharge_energy_gap_quarters",
+            "charge_quarters_recorded",
+            "discharge_quarters_recorded",
         ):
             assert f"`{name}`" in text, (doc, name)
 
@@ -766,3 +772,101 @@ def test_night_plan_equal_with_the_gap_explanation_computed() -> None:  # AC-7
     after = build_and_solve(_night_problem(0.05))
     for name in ("charge_ac_kwh", "discharge_ac_kwh", "soc_kwh"):
         assert np.array_equal(getattr(before, name), getattr(after, name)), name
+
+
+def _dhist(charge, discharge):
+    return {
+        "raw_battery_charge_kwh": charge,
+        "raw_battery_discharge_kwh": discharge,
+    }
+
+
+def test_known_charge_unknown_discharge_lowers_only_discharge_ratio() -> None:
+    # AC-1, AC-4, AC-5
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(1.0, 0.5, 0.25, 0.75),
+            "10:15": _entry(1.0, 0.5, None, None),
+        }
+    }
+    history = {"2027-03-12": {"10:00": _dhist(1.5, 1.0), "10:15": _dhist(1.5, 1.0)}}
+    block = _block(data, history=history)
+    assert block["discharge_energy_reference_kwh"] == pytest.approx(2.0)
+    assert block["discharge_energy_gap_kwh"] == pytest.approx(1.0)
+    assert block["discharge_energy_coverage_ratio"] == pytest.approx(0.5)
+    assert block["energy_coverage_ratio"] == pytest.approx(1.0)
+    assert block["quarters_recorded"] == 2
+    assert block["coverage_ratio"] == round(2 / 8, 4)
+    assert block["charge_quarters_recorded"] == 2
+    assert block["discharge_quarters_recorded"] == 1
+    rows = block["discharge_energy_gap_quarters"]
+    assert [r["quarter_start"][11:16] for r in rows] == ["09:15"]
+    assert rows[0]["gap_kwh"] == pytest.approx(1.0)
+    assert block["energy_gap_quarters"] == []
+
+
+def test_discharge_reference_falls_back_to_the_record_counter() -> None:  # AC-2
+    data = {
+        "2027-03-12": {
+            "10:00": {
+                **_entry(1.0, 0.5, 0.25, 0.5),
+                "counter_battery_discharge_kwh": 1.5,
+            },
+            # raw wins over the counter
+            "10:15": {
+                **_entry(1.0, 0.5, 0.5, 0.5),
+                "counter_battery_discharge_kwh": 9.0,
+            },
+        }
+    }
+    history = {"2027-03-12": {"10:15": _dhist(None, 1.0)}}
+    block = _block(data, history=history)
+    assert block["discharge_energy_reference_kwh"] == pytest.approx(2.5)
+    assert block["discharge_energy_coverage_ratio"] == pytest.approx(1.75 / 2.5)
+    assert block["discharge_energy_reference_quarters_unknown"] == 6
+
+
+def test_discharge_figures_are_none_without_reference() -> None:  # AC-3
+    block = _block({"2027-03-12": {"10:00": _entry()}})
+    for name in (
+        "discharge_energy_reference_kwh",
+        "discharge_energy_gap_kwh",
+        "discharge_energy_coverage_ratio",
+    ):
+        assert block[name] is None
+    assert block["field_reasons"]["discharge_energy_coverage_ratio"] == "no_reference"
+    assert block["discharge_quarters_recorded"] == 1
+
+
+def test_discharge_only_gap_leaves_charge_ratio_below_one() -> None:  # AC-1, AC-6
+    data = {"2027-03-12": {"10:00": _entry(None, None, 1.0, 0.0)}}
+    history = {"2027-03-12": {"10:00": _dhist(2.0, 1.0)}}
+    block = _block(data, history=history)
+    assert block["charge_quarters_recorded"] == 0
+    assert block["discharge_quarters_recorded"] == 1
+    assert block["energy_coverage_ratio"] == pytest.approx(0.0)
+    assert block["discharge_energy_coverage_ratio"] == pytest.approx(1.0)
+    assert block["discharge_energy_gap_quarters"] == []
+    assert block["energy_gap_quarters"][0]["gap_kwh"] == pytest.approx(2.0)
+
+
+def test_discharge_gap_identity_and_unreferenced() -> None:  # AC-6
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(1.0, 0.5, 0.5, 0.0),
+            "10:15": _entry(1.0, 0.5, 0.25, 0.0),  # no reference: unreferenced
+        }
+    }
+    history = {"2027-03-12": {"10:00": _dhist(1.5, 2.0)}}
+    block = _block(data, history=history)
+    gap = block["discharge_energy_gap_kwh"]
+    listed = sum(r["gap_kwh"] for r in block["discharge_energy_gap_quarters"])
+    assert gap == pytest.approx(1.25)  # reference 2.0 - registered 0.75
+    assert listed == pytest.approx(1.5)
+    assert block["discharge_energy_gap_unreferenced_kwh"] == pytest.approx(-0.25)
+    assert (
+        listed
+        + block["discharge_energy_gap_other_kwh"]
+        - block["discharge_energy_overbooked_kwh"]
+        + block["discharge_energy_gap_unreferenced_kwh"]
+    ) == pytest.approx(gap)

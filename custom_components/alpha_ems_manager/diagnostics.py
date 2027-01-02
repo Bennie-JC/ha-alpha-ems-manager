@@ -5663,10 +5663,13 @@ def _fill_energy_gap_explanation(
     block: dict[str, Any],
     ref_quarters: list[tuple[datetime, float, float, list[str], bool]],
     registered_all: float,
+    prefix: str = "energy_",
 ) -> None:
     """Explain ``energy_gap_kwh`` per quarter (shadow only, no plan input).
 
     Identity: sum(listed gap) + other - overbooked + unreferenced == gap.
+    ``prefix`` selects the direction: ``energy_`` (charge) or
+    ``discharge_energy_`` (discharge).
     """
     gaps = [
         (at, ref, reg, ref - reg, codes, has)
@@ -5698,11 +5701,21 @@ def _fill_energy_gap_explanation(
     positive_total = sum(g[3] for g in gaps if g[3] > 0)
     listed_rounded = sum(row["gap_kwh"] for row in rows)
     registered_known = sum(g[2] for g in gaps)
-    block["energy_gap_quarters"] = rows
-    block["energy_gap_other_kwh"] = round(positive_total - listed_rounded, 4)
-    block["energy_overbooked_kwh"] = round(-sum(g[3] for g in gaps if g[3] < 0), 4)
-    block["energy_gap_unreferenced_kwh"] = round(
+    block[f"{prefix}gap_quarters"] = rows
+    block[f"{prefix}gap_other_kwh"] = round(positive_total - listed_rounded, 4)
+    block[f"{prefix}overbooked_kwh"] = round(-sum(g[3] for g in gaps if g[3] < 0), 4)
+    block[f"{prefix}gap_unreferenced_kwh"] = round(
         -(registered_all - registered_known), 4
+    )
+
+
+def _known_kwh(value: Any) -> bool:
+    """True for a finite, non-negative number (never a bool)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
     )
 
 
@@ -5752,6 +5765,19 @@ def _battery_flow_register_block(
         "energy_gap_unreferenced_kwh": None,
         "energy_coverage_ratio": None,
         "energy_reference_quarters_unknown": None,
+        # Energy-weighted discharge coverage (raw discharge, else counter).
+        "discharge_energy_reference_kwh": None,
+        "discharge_energy_gap_kwh": None,
+        "discharge_energy_gap_quarters": None,
+        "discharge_energy_gap_other_kwh": None,
+        "discharge_energy_overbooked_kwh": None,
+        "discharge_energy_gap_unreferenced_kwh": None,
+        "discharge_energy_coverage_ratio": None,
+        "discharge_energy_reference_quarters_unknown": None,
+        # Quarters with a known charge / discharge figure (quarters_recorded
+        # stays the any-field coverage).
+        "charge_quarters_recorded": None,
+        "discharge_quarters_recorded": None,
         "field_labels": {"loss_dc_kwh": "measured"},
         "reason": None,
         "field_reasons": {},
@@ -5775,6 +5801,13 @@ def _battery_flow_register_block(
         seen: dict[datetime, tuple[bool, bool, list[str], float, list[str]]] = {}
         # Raw battery charge reference per quarter start (UTC), same day pass.
         reference: dict[datetime, float] = {}
+        # Raw discharge reference, counter discharge fallback, registered
+        # discharge and the quarters with a known charge / discharge figure.
+        dis_raw: dict[datetime, float] = {}
+        dis_counter: dict[datetime, float] = {}
+        dis_registered: dict[datetime, float] = {}
+        charge_known_at: set[datetime] = set()
+        discharge_known_at: set[datetime] = set()
         # Per local day with an entry: [grid, pv, recorded, loss recorded].
         day_acc: dict[date, list[Any]] = {}
         day = date(local.year, 1, 1)
@@ -5785,23 +5818,20 @@ def _battery_flow_register_block(
             history = day_data.get("quarter_history")
             history_q = history.get("quarters") if isinstance(history, dict) else None
             for key, row in (history_q if isinstance(history_q, dict) else {}).items():
-                value = (
-                    row.get("raw_battery_charge_kwh") if isinstance(row, dict) else None
-                )
-                if (
-                    isinstance(value, (int, float))
-                    and not isinstance(value, bool)
-                    and math.isfinite(value)
-                    and value >= 0
+                for raw_name, target in (
+                    ("raw_battery_charge_kwh", reference),
+                    ("raw_battery_discharge_kwh", dis_raw),
                 ):
-                    try:
-                        hour, minute = (int(part) for part in key.split(":"))
-                        at = datetime(
-                            day.year, day.month, day.day, hour, minute, tzinfo=tz
-                        )
-                    except (AttributeError, TypeError, ValueError):
-                        continue
-                    reference[at.astimezone(UTC)] = float(value)
+                    value = row.get(raw_name) if isinstance(row, dict) else None
+                    if _known_kwh(value):
+                        try:
+                            hour, minute = (int(part) for part in key.split(":"))
+                            at = datetime(
+                                day.year, day.month, day.day, hour, minute, tzinfo=tz
+                            )
+                        except (AttributeError, TypeError, ValueError):
+                            continue
+                        target[at.astimezone(UTC)] = float(value)
             for key, entry in sorted((quarters or {}).items()):
                 if not isinstance(entry, dict):
                     continue
@@ -5817,20 +5847,26 @@ def _battery_flow_register_block(
                 acc = day_acc.setdefault(day, [None, None, 0, 0])
                 known = False
                 registered_q = 0.0
+                start_utc_q = start.astimezone(UTC)
                 for name in BATTERY_FLOW_REGISTER_FIELDS:
                     value = entry.get(name)
-                    if (
-                        isinstance(value, (int, float))
-                        and not isinstance(value, bool)
-                        and math.isfinite(value)
-                        and value >= 0
-                    ):
+                    if _known_kwh(value):
                         totals[name] = (totals[name] or 0.0) + float(value)
                         known = True
+                        if name in ("grid_charge_kwh", "pv_charge_kwh"):
+                            charge_known_at.add(start_utc_q)
+                        else:
+                            discharge_known_at.add(start_utc_q)
+                            dis_registered[start_utc_q] = dis_registered.get(
+                                start_utc_q, 0.0
+                            ) + float(value)
                         if name in ("grid_charge_kwh", "pv_charge_kwh"):
                             slot = 0 if name == "grid_charge_kwh" else 1
                             registered_q += float(value)
                             acc[slot] = (acc[slot] or 0.0) + float(value)
+                counter = entry.get("counter_battery_discharge_kwh")
+                if _known_kwh(counter):
+                    dis_counter[start_utc_q] = float(counter)
                 recorded += known
                 acc[2] += known
                 loss = entry.get("loss_dc_kwh")
@@ -5874,6 +5910,12 @@ def _battery_flow_register_block(
                     "energy_overbooked_kwh",
                     "energy_gap_unreferenced_kwh",
                     "energy_coverage_ratio",
+                    "discharge_energy_gap_kwh",
+                    "discharge_energy_gap_quarters",
+                    "discharge_energy_gap_other_kwh",
+                    "discharge_energy_overbooked_kwh",
+                    "discharge_energy_gap_unreferenced_kwh",
+                    "discharge_energy_coverage_ratio",
                 ),
                 "no_quarters",
             )
@@ -5893,6 +5935,9 @@ def _battery_flow_register_block(
         unrecorded_quarters = 0
         ref_total = 0.0
         ref_known = 0
+        dis_total = 0.0
+        dis_known = 0
+        dis_quarters: list[tuple[datetime, float, float, list[str], bool]] = []
         gap_rows: list[dict[str, Any]] = []
         # Reference-known expected quarters: (at, reference, registered, codes, stored).
         ref_quarters: list[tuple[datetime, float, float, list[str], bool]] = []
@@ -5913,6 +5958,13 @@ def _battery_flow_register_block(
                 ref_known += 1
                 ref_quarters.append(
                     (at, reference[at], registered_q, stored, at in seen)
+                )
+            dis_ref = dis_raw.get(at, dis_counter.get(at))
+            if dis_ref is not None:
+                dis_total += dis_ref
+                dis_known += 1
+                dis_quarters.append(
+                    (at, dis_ref, dis_registered.get(at, 0.0), stored, at in seen)
                 )
             if not known or not loss_known:
                 gap_rows.append(
@@ -5986,6 +6038,32 @@ def _battery_flow_register_block(
                 block["field_reasons"][name] = (
                     "no_reference" if not ref_known else "reference_zero"
                 )
+        block["discharge_energy_reference_quarters_unknown"] = expected - dis_known
+        discharge_names = (
+            "discharge_energy_gap_kwh",
+            "discharge_energy_gap_quarters",
+            "discharge_energy_gap_other_kwh",
+            "discharge_energy_overbooked_kwh",
+            "discharge_energy_gap_unreferenced_kwh",
+            "discharge_energy_coverage_ratio",
+        )
+        if dis_known and dis_total > 0:
+            dis_all = (totals["battery_to_grid_kwh"] or 0.0) + (
+                totals["battery_to_house_kwh"] or 0.0
+            )
+            block["discharge_energy_reference_kwh"] = round(dis_total, 4)
+            block["discharge_energy_gap_kwh"] = round(dis_total - dis_all, 4)
+            _fill_energy_gap_explanation(
+                block, dis_quarters, dis_all, prefix="discharge_energy_"
+            )
+            block["discharge_energy_coverage_ratio"] = round(dis_all / dis_total, 4)
+        else:
+            for name in discharge_names:
+                block["field_reasons"][name] = (
+                    "no_reference" if not dis_known else "reference_zero"
+                )
+        block["charge_quarters_recorded"] = len(charge_known_at)
+        block["discharge_quarters_recorded"] = len(discharge_known_at)
         block["quarters_recorded"] = recorded
         block["quarters_expected"] = expected
         block["coverage_ratio"] = round(recorded / expected, 4) if expected else None
