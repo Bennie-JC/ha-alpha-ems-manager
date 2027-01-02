@@ -26,6 +26,20 @@ CORE_UPDATE_FROM_HA_VERSION = "2025.6.0"
 PLAN_WAIT_S = 180
 #: Bound of the wait for the first boot's state to reach the disk before a stop.
 SAVE_WAIT_S = 30
+QUARTER_S = 900.0
+#: Earliest second of a quarter at which a restart starts Home Assistant again. A
+#: refresh within ``PLAN_ADMISSION_LOOKBACK_SECONDS`` (120 s) of a quarter start is
+#: a boundary refresh (``execution.is_boundary_refresh``): once the LP steers, it
+#: fixes the schedule of that whole quarter. A takeover there, while the seeded
+#: SoC still needs no charge, froze a hold, and the charge the plan check's SoC
+#: nudges then create could not start before the next boundary, long after the
+#: check gave up (nightly run 53292072457, core-update). After the lookback and the
+#: quarter tick at second 5, no refresh of the restarted core is such a refresh.
+RESTART_EARLIEST_S = 130.0
+#: Latest second: the plan check's nudges (``checks.PLAN_CYCLE_BOUND`` times
+#: ``drive.NUDGE_INTERVAL_S``) must end before the next boundary; two more nudge
+#: intervals cover the settle after the start.
+RESTART_LATEST_S = QUARTER_S - (checks.PLAN_CYCLE_BOUND + 2) * drive.NUDGE_INTERVAL_S
 
 
 @dataclass(frozen=True)
@@ -163,6 +177,32 @@ def check_after_restart(
         result.add(check_name, False, f"not run: entry state {state}")
 
 
+def restart_wait_seconds(now: datetime) -> float:
+    """Seconds to wait before a restart so its plan check fits in one quarter.
+
+    Zero while ``now`` sits within ``RESTART_EARLIEST_S`` .. ``RESTART_LATEST_S``
+    of its quarter, else the time until the next instant that does.
+    """
+    elapsed = (now - seed.quarter_start_of(now)).total_seconds()
+    if RESTART_EARLIEST_S <= elapsed <= RESTART_LATEST_S:
+        return 0.0
+    if elapsed < RESTART_EARLIEST_S:
+        return RESTART_EARLIEST_S - elapsed
+    return QUARTER_S - elapsed + RESTART_EARLIEST_S
+
+
+def wait_for_plan_window(
+    now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    sleep: Callable[[float], None] = time.sleep,
+) -> float:
+    """Block until a restart may start Home Assistant again; return the wait."""
+    wait_s = restart_wait_seconds(now())
+    print(f"restart: starting in {wait_s:.0f}s (plan check window)", flush=True)
+    if wait_s > 0:
+        sleep(wait_s)
+    return wait_s
+
+
 def _restart(
     result: RestartResult,
     session,
@@ -179,6 +219,7 @@ def _restart(
         return False
     if between is not None:
         between()
+    wait_for_plan_window()
     session.start()
     state = session.wait_settled(timeout)
     result.add("restart_settled", state == "loaded", f"entry state: {state}")
@@ -286,6 +327,7 @@ def core_update(result: RestartResult, args: argparse.Namespace) -> None:
         # The session's own workdir: resolve_workdir(None) would make a new temp dir.
         where = boot.paths(session.workdir, second)
         session.exe = boot.ensure_venv(where["venv"], args.python, second)
+        wait_for_plan_window()
         session.start()
         state = session.wait_settled(args.timeout)
         result.add("restart_settled", state == "loaded", f"entry state: {state}")
@@ -414,7 +456,11 @@ def wait_first_boot_saved(
 
 
 def warm(result: RestartResult, args: argparse.Namespace) -> None:
-    """Restart right after the first plan: the config dir keeps plan and marker."""
+    """Restart right after the first plan: the config dir keeps plan and marker.
+
+    The plan-window wait before the restart (at most one quarter) stays well
+    inside the marker's validity, so the restart is still a warm one.
+    """
     session = harness.prepare(
         args.workdir, args.ha_version, args.python, SEED_SCENARIO, _reserve(args)
     )
