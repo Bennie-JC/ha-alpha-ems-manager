@@ -1409,7 +1409,7 @@ Criteria 1 to 3 are flags and counters of the day records; read `null` as unknow
 
 ## Why was a small grid charge not planned near a full battery?
 
-**Why does a planned grid-charge quarter show as a hold with `grid_charge_below_headroom`?** With the option `plan_rows_suppress_charge_near_full` on (page *Control mode and permits*; Mode: off by default), the plan series (`lp_series` rows, field `reason`) and the published rows turn a grid_charge row of at most 0.5 kWh into a hold while the battery headroom is 1.0 kWh or less, and keep doing so until it is 1.25 kWh. With the option off the reason never appears.
+**Why does a planned grid-charge quarter show as a hold with `grid_charge_below_headroom`?** With the option `plan_rows_suppress_charge_near_full` on (page *Control mode and permits*; Mode: off by default), the plan series (`lp_series` rows, field `reason`) and the published rows turn a grid_charge row of at most 0.5 kWh, or of more grid energy than the headroom, into a hold while the battery headroom is 1.0 kWh or less, and keep doing so until it is 1.25 kWh. With the option off the reason never appears.
 
 ## Which inputs did the EV plan use? (`ev_plan_inputs` block)
 

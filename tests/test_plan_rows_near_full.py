@@ -101,10 +101,28 @@ def test_small_charge_near_full_becomes_hold_with_named_reason(charge):
 
 
 def test_large_charge_or_ample_headroom_is_kept():
-    big = _rows(_plan(0.6), 98.4)
+    big = _rows(_plan(0.6), _soc_for_headroom(0.9))
     assert big[0].action == t.ACTION_CHARGE and big[0].not_executable is None
     ample = _rows(_plan(0.29), _soc_for_headroom(2.0))
     assert ample[0].action == t.ACTION_CHARGE and ample[0].not_executable is None
+
+
+@pytest.mark.parametrize("soc", [98.0, 98.4, 98.8])
+def test_rows_above_headroom_are_suppressed_night_2_1(soc):
+    """Rows of 0.29-0.66 kWh with at most ~0.46 kWh headroom are all holds."""
+    charges = (0.29, 0.387, 0.5, 0.55, 0.66)
+    rows = _rows(_plan(*charges), soc)
+    for r in rows:
+        assert r.action == t.ACTION_HOLD
+        assert r.not_executable == GRID_CHARGE_BELOW_HEADROOM
+        assert r.battery_kwh == 0.0 and r.grid_authorised_kwh == 0.0
+
+
+def test_row_above_cap_that_fits_headroom_is_kept_and_off_is_unchanged():
+    plan = _plan(0.66)
+    fits = _rows(plan, _soc_for_headroom(0.9))
+    assert fits[0].action == t.ACTION_CHARGE and fits[0].not_executable is None
+    assert _rows(plan, 98.8, on=False) == t.plan_to_quarter_rows(plan, ANCHOR)
 
 
 def test_unknown_soc_or_capacity_suppresses_nothing():

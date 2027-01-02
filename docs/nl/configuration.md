@@ -719,7 +719,7 @@ De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit 
 | | |
 |---|---|
 | **UIT** | Zoals voorheen: de planrijen zijn precies wat de planner afleidde. |
-| **AAN** | Een grid_charge-rij van hoogstens 0,5 kWh netenergie wordt een gewone houdrij (reden `grid_charge_below_headroom`) zolang de ruimte in de accu, (100 - SoC) / 100 x capaciteit, 1,0 kWh of minder is. Eenmaal onderdrukt blijft dat zo tot de ruimte 1,25 kWh bereikt, zodat SoC-stappen van 0,4 % de rij niet laten wisselen. Een onbekende accucapaciteit of SoC onderdrukt niets. |
+| **AAN** | Een grid_charge-rij van hoogstens 0,5 kWh netenergie, of met meer netenergie dan de ruimte, wordt een gewone houdrij (reden `grid_charge_below_headroom`) zolang de ruimte in de accu, (100 - SoC) / 100 x capaciteit, 1,0 kWh of minder is. Eenmaal onderdrukt blijft dat zo tot de ruimte 1,25 kWh bereikt, zodat SoC-stappen van 0,4 % de rij niet laten wisselen. Een onbekende accucapaciteit of SoC onderdrukt niets. |
 
 De optimizer wordt niet gewijzigd; alleen de rijen die uit het afgeronde plan volgen. De eigen 10 % ontlaadgrens van de omvormer en de omvormerregisters worden nooit gewijzigd.
 
