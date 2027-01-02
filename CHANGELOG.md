@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.128]
+
+1.0.0-beta.128 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.128.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.128.md).
+
+### Added
+
+- Pure counter-delta fill function for battery charge and discharge [shadow] (#5700).
+- Inverter energy counter samples are persisted for the battery register [shadow] (#5701).
+- Register gaps of restart quarters are filled from the counter delta at quarter close (#5702).
+- Energy-weighted register coverage for charge and for discharge (#5703).
+- `counter_pending` register quarters are backfilled once the lagging counter catches up (#5704).
+- Per-day discharge figure in the register days list (#5705).
+- Counter-fill fields in the evidence `quarter_history` row (#5706).
+- Idle quarters with noise-level flow are reproduced and classified as `idle_noise` (#5707).
+
+### Changed
+
+- Boiler diagnostics: `settlement_7d` gains a per-day plan over-estimate ratio and the dominant component (#5696).
+- Boiler diagnostics explain the comfort penalty and the `zero_rows` plan state with real fields (#5697).
+- Diagnostics: one labelled `hold_value_gate_eur` with labelled sub-figures (#5698).
+- Reserve decision log records the hold benefit with its write timestamp and basis (#5699).
+
+### Documentation
+
+- The register repair fields are documented in the English and Dutch diagnostics docs (#5708).
+
 ## [1.0.0-beta.127]
 
 1.0.0-beta.127 is a full release, not a pre-release (published by the release gate; HACS offers it as the latest version). Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.127.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.127.md).

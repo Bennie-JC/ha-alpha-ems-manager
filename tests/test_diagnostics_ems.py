@@ -2442,3 +2442,56 @@ async def test_price_estimate_check_block_is_reported(
     }
     assert len(block["rows"]) <= 14
     json.dumps(block)
+
+
+def _hold_amounts_coord(*, plan, cumulative_on, worthy, old=1.6, new=1.2):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        config=SimpleNamespace(
+            hold_value_cumulative=cumulative_on, hold_value_worthy=worthy
+        ),
+        holding_benefit={"benefit_eur": old, "benefit_cumulative_eur": new},
+        decision_explanation=SimpleNamespace(
+            benefit_eur=plan, display_benefit_eur=0.36
+        ),
+    )
+
+
+@pytest.mark.parametrize("worthy", [False, True])
+@pytest.mark.parametrize("cumulative_on", [False, True])
+@pytest.mark.parametrize("plan", [None, 0.0, 0.5])
+def test_hold_amounts_block_matches_gate(plan, cumulative_on, worthy) -> None:
+    from custom_components.alpha_ems_manager.coordinator import (
+        _hold_gate_benefit,
+        _holding_values,
+    )
+    from custom_components.alpha_ems_manager.diagnostics import _hold_amounts_block
+
+    coord = _hold_amounts_coord(plan=plan, cumulative_on=cumulative_on, worthy=worthy)
+    block = _hold_amounts_block(coord)
+    assert block["hold_value_gate_eur"] == _hold_gate_benefit(coord, worthy)
+    old, new = _holding_values(coord)
+    assert block["hold_value_uncapped_eur"] == old
+    assert block["hold_value_cumulative_eur"] == new
+    assert block["display_multiday_net_eur"] == 0.36
+    holding = "holding_value_cumulative" if cumulative_on else "holding_value_legacy"
+    if plan == 0.5 or (plan == 0.0 and not worthy):
+        assert block["gate_source"] == "plan_benefit"
+    else:
+        assert block["gate_source"] == holding
+
+
+def test_hold_amounts_block_missing_inputs_give_none() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _hold_amounts_block
+
+    block = _hold_amounts_block(SimpleNamespace())
+    assert block == {
+        "hold_value_gate_eur": None,
+        "gate_source": None,
+        "display_multiday_net_eur": None,
+        "hold_value_cumulative_eur": None,
+        "hold_value_uncapped_eur": None,
+    }

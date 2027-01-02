@@ -78,6 +78,8 @@ from .alphaess_device import (
     DISPATCH_PV_SWITCH,
     EPS_SAFE_SOURCE_UNPROVEN,
     FAMILIES,
+    SENSOR_BATTERY_TOTAL_CHARGE,
+    SENSOR_BATTERY_TOTAL_DISCHARGE,
     SENSOR_DISPATCH_START,
     SERVICE_TURN_ON,
     CommandStep,
@@ -870,6 +872,7 @@ from .ems.insight.correction_overlay import (
     REASON_FILE_INVALID,
     load_overlay_file,
 )
+from .ems.insight.counter_samples import CounterSamples
 from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.cycle_detection import (
     CycleState,
@@ -4126,19 +4129,48 @@ def _holding_values(coordinator: Any) -> tuple[Any, Any]:
     return held.get("benefit_eur"), held.get("benefit_cumulative_eur")
 
 
+def _holding_value_choice(coordinator: Any) -> tuple[Any, str]:
+    """``(value, source)`` of the hold value (cumulative when on and finite)."""
+    old, corrected = _holding_values(coordinator)
+    config = getattr(coordinator, "config", None)
+    if getattr(config, "hold_value_cumulative", False) is True and _finite_number(
+        corrected
+    ):
+        return corrected, "holding_value_cumulative"
+    return old, "holding_value_legacy"
+
+
 def _holding_value(coordinator: Any) -> Any:
     """The hold value that drives the gate and the worthy test.
 
     The corrected cumulative value when ``hold_value_cumulative`` is on and it
     is finite, else the old ``benefit_eur`` (the 1.0.0-beta.113 value).
     """
-    old, corrected = _holding_values(coordinator)
-    config = getattr(coordinator, "config", None)
-    if getattr(config, "hold_value_cumulative", False) is True and _finite_number(
-        corrected
-    ):
-        return corrected
-    return old
+    return _holding_value_choice(coordinator)[0]
+
+
+def _hold_gate_choice(
+    coordinator: Any, hold_value_worthy: bool = False
+) -> tuple[float | None, str | None]:
+    """``(value, source)`` of the write-gate hold benefit.
+
+    Source is ``plan_benefit`` when the decision explanation wins,
+    ``holding_value_cumulative`` or ``holding_value_legacy`` when the holding
+    figure wins, ``None`` with no value.
+    """
+    benefit = getattr(
+        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
+    )
+    value, holding_source = _holding_value_choice(coordinator)
+    if hold_value_worthy:
+        candidate = hold_gate_benefit_choices(benefit, value)["candidate_eur"]
+        if candidate is not None and candidate == value and benefit == 0.0:
+            return candidate, holding_source
+    if isinstance(benefit, float):
+        return benefit, "plan_benefit"
+    if _finite_number(value):
+        return float(value), holding_source
+    return None, None
 
 
 def _hold_gate_benefit(
@@ -4149,23 +4181,7 @@ def _hold_gate_benefit(
     The decision explanation first, then the holding figure, else None. With
     ``hold_value_worthy`` a zero plan benefit yields to a greater holding value.
     """
-    benefit = getattr(
-        getattr(coordinator, "decision_explanation", None), "benefit_eur", None
-    )
-    value = _holding_value(coordinator)
-    if hold_value_worthy:
-        candidate = hold_gate_benefit_choices(benefit, value)["candidate_eur"]
-        if candidate is not None and candidate == value and benefit == 0.0:
-            return candidate
-    if isinstance(benefit, float):
-        return benefit
-    if (
-        isinstance(value, float | int)
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    ):
-        return float(value)
-    return None
+    return _hold_gate_choice(coordinator, hold_value_worthy)[0]
 
 
 def _stored_hold_benefit(writer: Any) -> float | None:
@@ -4481,6 +4497,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.capacity_trend = CapacityTrendState()
         self.advice_state = AdviceState()
         self.reserve_raise = ReserveRaiseState()
+        self.counter_samples = CounterSamples()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         #: Why this setup ran (see reload_reason.py); display only.
@@ -5986,6 +6003,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 reason="raise",
                 benefit_eur=handover_benefit,
                 at=now.isoformat(),
+                benefit_basis="gate" if handover_benefit is not None else None,
             )
         return {
             "financial_target": float(target),
@@ -5993,6 +6011,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "soc_pct": soc,
             # Estimate for the write log and the low-benefit counter only.
             "financial_benefit_eur": handover_benefit,
+            # Time of this round, for the write log; None without a benefit.
+            "financial_benefit_at": (
+                now.isoformat() if handover_benefit is not None else None
+            ),
             "charge_ahead": ahead,
             "protects_charge": protects,
             "planned_charge_target": planned_charge_target(
@@ -6226,6 +6248,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.reserve_raise = ReserveRaiseState.from_dict(
             self.runtime_store.get("reserve_raise")
+        )
+        self.counter_samples = CounterSamples.from_dict(
+            self.runtime_store.get("battery_counter_samples")
         )
         _restore_backup_reserve(self)
         await self.evidence_store.async_load()
@@ -15722,6 +15747,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         quarter_start: str | None = None,
         at: str | None = None,
         anchor: str | None = None,
+        benefit_basis: str | None = None,
     ) -> None:
         """Keep one entry of the reserve decision log (#3257). Never raises.
 
@@ -15741,6 +15767,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
             if anchor is not None:
                 entry["anchor"] = anchor
+            if benefit_basis is not None:
+                entry["benefit_basis"] = benefit_basis
             for previous in reversed(self._reserve_decisions):
                 if previous.get("kind") == kind:
                     if all(
@@ -15752,6 +15780,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             "reason",
                             "quarter_start",
                             "anchor",
+                            "benefit_basis",
                         )
                     ):
                         return
@@ -15785,6 +15814,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "quarter_start": None,
                 }
             )
+            if w.get("benefit_at") is not None:
+                entries[-1]["benefit_at"] = w["benefit_at"]
         entries.extend(dict(d) for d in self._reserve_decisions)
         entries.sort(key=lambda e: str(e.get("at") or ""))
         return entries
@@ -18822,10 +18853,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
 
+    def _sample_battery_counters(self, now: datetime) -> None:
+        """Sample the inverter energy counters; persist only when one was added.
+
+        Read only: changes no plan, decision or inverter command. A missing,
+        unavailable, unknown or non-numeric entity is skipped.
+        """
+        changed = False
+        for entity_id in (SENSOR_BATTERY_TOTAL_CHARGE, SENSOR_BATTERY_TOTAL_DISCHARGE):
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in ("unavailable", "unknown", ""):
+                continue
+            try:
+                value = float(state.state)
+            except (TypeError, ValueError):
+                continue
+            if self.counter_samples.add(entity_id, now, value):
+                changed = True
+        if changed:
+            self.runtime_store.set_section(
+                "battery_counter_samples", self.counter_samples.to_dict()
+            )
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Recompute forecasts and confidence from the learned history."""
         now = dt_util.now()
         self.last_refresh_at = now
+        self._sample_battery_counters(now)
         # Names the cadence last entered, which is exact except while a solve is in
         # flight and the tick runs inside it. ``seq`` is the ordering authority.
         self._lifecycle_cadence = CADENCE_QUARTER_REFRESH

@@ -835,6 +835,10 @@ CONF_BATTERY_SOC_ENTITY: Final = "battery_soc_entity"
 #: flat SoC. Two quanta. Applies to the accounting feeds only (flow meter and
 #: charge accumulator), never to steering, reserve guards or the power sensor.
 BATTERY_POWER_NOISE_FLOOR_W: Final = 120
+#: A closed quarter whose metered battery charge plus discharge is at or below
+#: this many kWh is idle noise (about 120 W over the quarter). Recorded as
+#: ``idle_noise`` with its measured figures and export 0; record only, no option.
+BATTERY_IDLE_QUARTER_NOISE_KWH: Final = 0.03
 CONF_BATTERY_POWER_ENTITY: Final = "battery_power_entity"
 CONF_BATTERY_POWER_SIGN: Final = "battery_power_sign"
 

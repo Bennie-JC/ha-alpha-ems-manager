@@ -44,6 +44,7 @@ RUNTIME_LEARNING_KEYS = (
     "backup_reserve",
     "legionella",
     "load_since_install",
+    "battery_counter_samples",
 )
 
 

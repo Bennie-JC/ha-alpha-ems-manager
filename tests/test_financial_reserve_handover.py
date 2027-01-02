@@ -2726,3 +2726,141 @@ def _small_budget(request, monkeypatch) -> None:
     from tests.legacy_write_budget import pin_legacy_budget
 
     pin_legacy_budget(monkeypatch, request.module.__name__)
+
+
+# -- benefit basis and benefit time in the reserve log (#5699) ---------------
+
+
+def _coord_with_log(benefit, writer=None):
+    logged: list[tuple[tuple, dict]] = []
+    problem = _problem(_PREFER_KEEP, soc0=5.0, load=1.0)
+    view = build_plan_view(solve_plan(problem), problem, START)
+    coord = SimpleNamespace(
+        control_mode=CONTROL_MODE_ACTIVE,
+        _record_hold_gate_decision=lambda *a, **k: None,
+        config=SimpleNamespace(
+            control_execution_enabled=True,
+            hold_value_worthy=False,
+            allow_grid_charging=True,
+        ),
+        _outage_gate_open=lambda: False,
+        lp_plan_view=lambda: view,
+        _read_soc_percent=lambda: 55.5,
+        _reserve_percent_now=lambda: 20.0,
+        backup_reserve=writer,
+        decision_explanation=SimpleNamespace(benefit_eur=benefit),
+        _note_reserve_decision=lambda *a, **k: logged.append((a, k)),
+    )
+    handover = mod.AlphaEmsCoordinator._financial_reserve_handover.__get__(coord)
+    return handover, logged
+
+
+@requires_solver
+def test_handover_logs_the_gate_basis_and_carries_the_round_time() -> None:
+    handover, logged = _coord_with_log(1.28)
+    out = handover(START)
+    assert out["financial_benefit_eur"] == 1.28
+    assert out["financial_benefit_at"] == START.isoformat()
+    args, kw = logged[0]
+    assert args == ("financial_decision",)
+    assert (kw["benefit_eur"], kw["benefit_basis"], kw["at"]) == (
+        1.28,
+        "gate",
+        START.isoformat(),
+    )
+
+
+@requires_solver
+def test_handover_without_benefit_has_no_basis_and_no_time() -> None:
+    handover, logged = _coord_with_log(None)
+    out = handover(START)
+    assert out.get("financial_benefit_eur") is None
+    assert out.get("financial_benefit_at") is None
+    for _, kw in logged:
+        assert kw["benefit_basis"] is None
+
+
+def _decision_coord():
+    c = SimpleNamespace(_reserve_decisions=[], _schedule_counters_save=lambda: None)
+    return c, mod.AlphaEmsCoordinator._note_reserve_decision.__get__(c)
+
+
+def test_decision_entry_carries_basis_only_when_given() -> None:
+    c, note = _decision_coord()
+    note(
+        "financial_decision",
+        value=55.0,
+        source="x",
+        reason="raise",
+        benefit_eur=1.28,
+        at="T1",
+        benefit_basis="gate",
+    )
+    note("refusal", value=55.0, source="writer", reason="min_interval")
+    assert c._reserve_decisions[0]["benefit_basis"] == "gate"
+    assert c._reserve_decisions[0]["at"] == "T1"
+    assert "benefit_basis" not in c._reserve_decisions[1]
+
+
+@pytest.mark.parametrize(("benefit", "at"), [(1.28, "T1"), (None, "T1")])
+async def test_ledger_rows_carry_the_benefit_time_of_their_round(benefit, at) -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    await _fin(
+        driver,
+        20.0,
+        55.0,
+        soc=55.5,
+        financial_benefit_eur=benefit,
+        financial_benefit_at=at,
+    )
+    row = driver.writer._real.write_log[-1]
+    hist = driver.writer._real.write_history[-1]
+    if benefit is None:
+        assert row["benefit_eur"] is None
+        assert row.get("benefit_at") is None
+        assert hist.get("benefit_at") is None
+    else:
+        assert row["benefit_eur"] == 1.28
+        assert row["benefit_at"] == hist["benefit_at"] == "T1"
+
+
+async def test_each_round_keeps_its_own_benefit_time_and_reset() -> None:
+    hub = FakeHub()
+    driver = Driver(_writer(hub))
+    writer = driver.writer
+    await _fin(
+        driver,
+        20.0,
+        55.0,
+        soc=55.5,
+        financial_benefit_eur=1.28,
+        financial_benefit_at="T1",
+    )
+    assert writer._write_benefit_at == "T1"
+    await _fin(
+        driver,
+        20.0,
+        55.0,
+        soc=55.5,
+        financial_benefit_eur=1.28,
+        financial_benefit_at="T2",
+    )
+    assert writer._write_benefit_at == "T2"
+    await _fin(driver, 20.0, 55.0, soc=55.5)
+    assert writer._write_benefit_eur is None
+    assert writer._write_benefit_at is None
+    # A timestamp without a benefit is never carried.
+    await _fin(driver, 20.0, 55.0, soc=55.5, financial_benefit_at="T3")
+    assert writer._write_benefit_at is None
+
+
+def test_skip_row_carries_benefit_time() -> None:
+    writer = _writer(FakeHub())
+    writer.note_hold_skip(
+        "pending_interval", "u", "d0", 1.28, now_iso="n", benefit_at="T1"
+    )
+    writer.note_hold_skip("other", "u", "d0", None, now_iso="n")
+    rows = writer.snapshot()["financial_write_summary"]["unprotected_holds"]
+    assert rows[0]["benefit_at"] == "T1"
+    assert "benefit_at" not in rows[1]

@@ -234,6 +234,7 @@ def history_entry(
     raw_flow: tuple[float, float] | None = None,
     prices: tuple[Any, Any, Any, Any] | None = None,
     grid_p1_net_kwh: float | None = None,
+    counter_fill: tuple[float | None, float | None] | None = None,
 ) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
@@ -251,7 +252,11 @@ def history_entry(
     source's net import; ``meter_basis_diff_eur`` is that kWh times the price.
     ``raw_flow`` is ``(charge_kwh, discharge_kwh)`` integrated without the noise
     floor, None without enough coverage; ``raw_battery_command`` says the quarter
-    had an EMS battery command.
+    had an EMS battery command. ``raw_battery_source`` is ``meter`` when the raw
+    fields come from the meter, ``counter_delta`` when only the counter estimate
+    ``counter_fill`` (charge, discharge kWh of the allocation record) exists, None
+    when neither; the counter fields are None when the meter supplied the flow.
+    The row reflects what is known at close and is not rewritten by a backfill.
     ``prices`` is ``(export_price, market_price, price_estimated,
     price_estimated_reason)`` (None: all unknown). ``grid_net_kwh`` is
     the P1 quarter integral (import minus export kWh, ``grid_p1_net_kwh``) when
@@ -291,6 +296,17 @@ def history_entry(
         "no_samples" if trace.measured_battery_kwh is None else None
     )
     last_at = trace.last_value_at
+    counter = (
+        (None, None)
+        if raw_flow is not None or counter_fill is None
+        else (tuple(c if _is_number(c) else None for c in counter_fill))
+    )
+    if raw_flow is not None:
+        raw_source = "meter"
+    elif any(c is not None for c in counter):
+        raw_source = "counter_delta"
+    else:
+        raw_source = None
     return {
         "quarter_start": trace.slot_start.astimezone(UTC).isoformat(),
         "planned_action": trace.planned_action,
@@ -335,6 +351,9 @@ def history_entry(
         "raw_battery_charge_kwh": None if raw_flow is None else raw_flow[0],
         "raw_battery_discharge_kwh": None if raw_flow is None else raw_flow[1],
         "raw_battery_command": None if raw_flow is None else raw_command_flag(trace),
+        "raw_battery_source": raw_source,
+        "counter_battery_charge_kwh": counter[0],
+        "counter_battery_discharge_kwh": counter[1],
         **over_limit_fields(trace),
         "ev_charger_kw": trace.ev_charger_kw,
         "ev_charger_kwh": trace.ev_charger_kwh,
@@ -437,6 +456,9 @@ def no_trace_history_entry(
         "raw_battery_charge_kwh": None,
         "raw_battery_discharge_kwh": None,
         "raw_battery_command": None,
+        "raw_battery_source": None,
+        "counter_battery_charge_kwh": None,
+        "counter_battery_discharge_kwh": None,
         "over_limit_samples": None,
         "over_limit_discharge_kwh": None,
         "over_limit_charge_kwh": None,

@@ -94,7 +94,11 @@ from .const import (
     STORAGE_VERSION,
 )
 from .contract_comparison import build_comparison
-from .coordinator import AlphaEmsCoordinator
+from .coordinator import (
+    AlphaEmsCoordinator,
+    _hold_gate_choice,
+    _holding_values,
+)
 from .dashboard.generator import config_hash
 from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import (
@@ -1340,6 +1344,49 @@ def _boiler_kwh_by_kind_day(raw: Any) -> dict[str, float | None] | None:
     return out
 
 
+_BOILER_DOMINANT_KEYS = (
+    ("draw", "draw_kwh_el"),
+    ("losses", "losses_kwh_el"),
+    ("heat_up", "heat_up_kwh_el"),
+    ("legionella_extra", "legionella_extra_kwh_el"),
+)
+_BOILER_DRAW_BASIS_KEYS = ("basis", "basis_days", "confident", "conversion")
+
+
+def _boiler_day_ratio(planned: Any, measured: Any) -> float | None:
+    """Planned / measured kWh unrounded; ``None`` without a positive measured."""
+    for value in (planned, measured):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value):
+            return None
+    return planned / measured if measured > 0 else None
+
+
+def _boiler_day_plan_facts(runner: Any, iso: Any) -> tuple[str | None, Any]:
+    """Dominant component and draw basis of the plan that produced a day."""
+    try:
+        kept = runner.boiler_decomposition_for_day(str(iso))
+    except Exception:
+        return None, None
+    if not isinstance(kept, Mapping):
+        return None, None
+    best: tuple[float, str] | None = None
+    for name, key in _BOILER_DOMINANT_KEYS:
+        value = kept.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if math.isfinite(value) and (best is None or value > best[0]):
+            best = (value, name)
+    basis = kept.get("draw_basis")
+    draw_basis = (
+        {k: basis.get(k) for k in _BOILER_DRAW_BASIS_KEYS}
+        if isinstance(basis, Mapping) and basis
+        else None
+    )
+    return (best[1] if best else None), draw_basis
+
+
 def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     """Planned against measured boiler energy and cost, last 7 stored days.
 
@@ -1354,6 +1401,14 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
     labels and never enter an average. ``days`` lists every window day, oldest
     first, with its planned and measured figures, coverage and reason
     (``not_settled`` without a settlement); missing values are ``None``.
+    Observe-only per-day fields: ``ratio`` is planned / measured kWh (2
+    decimals, ``None`` without a positive measured or a planned value),
+    ``dominant_component`` the largest kept component (``draw``, ``losses``,
+    ``heat_up`` or ``legionella_extra``) and ``draw_basis`` the basis of the
+    plan that produced the day (both ``None`` when that decomposition is no
+    longer kept). ``ratio_mean`` is the arithmetic mean of the unrounded
+    per-day ratios over days that have one (NOT sum planned / sum measured),
+    ``None`` without such a day.
     """
     out: dict[str, Any] = {
         "window_days": BOILER_SETTLEMENT_DAYS,
@@ -1367,12 +1422,15 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
         "measured_eur_avg": None,
         "delta_eur_avg": None,
         "overlap_kwh_avg": None,
+        "ratio_mean": None,
         "days": [],
     }
     try:
         store = getattr(coordinator, "finance_day_store", None)
         if store is None:
             return out
+        runner = getattr(coordinator, "ems_shadow", None)
+        ratios: list[float] = []
         days = store.days()[-BOILER_SETTLEMENT_DAYS:]
         covered = []
         reasons: dict[str, int] = {}
@@ -1384,6 +1442,15 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
             day_entry["kwh_by_kind"] = _boiler_kwh_by_kind_day(
                 row.get("boiler_kwh_by_kind")
             )
+            raw_ratio = _boiler_day_ratio(
+                day_entry["planned_kwh"], day_entry["measured_kwh"]
+            )
+            day_entry["ratio"] = None if raw_ratio is None else round(raw_ratio, 2)
+            if raw_ratio is not None:
+                ratios.append(raw_ratio)
+            dominant, draw_basis = _boiler_day_plan_facts(runner, iso)
+            day_entry["dominant_component"] = dominant
+            day_entry["draw_basis"] = draw_basis
             per_day.append(day_entry)
             if isinstance(item, dict) and item.get("coverage") is not None:
                 covered.append(item)
@@ -1392,6 +1459,8 @@ def _boiler_settlement_7d(coordinator: Any) -> dict[str, Any]:
                 out["last_reason"] = item["reason"]
         out["reasons"] = reasons
         out["days"] = per_day
+        if ratios:
+            out["ratio_mean"] = round(sum(ratios) / len(ratios), 2)
         keys = {
             "planned_kwh_avg": "planned_kwh",
             "measured_kwh_avg": "measured_kwh",
@@ -1521,7 +1590,9 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
     ``boiler_infeasible``; ``reason`` stays ``solver_failed``).
     ``dropped_devices``/``dropped_reasons`` list every device (boiler, airco, ev)
     removed by the retry ladder, empty when none. The numeric fields are
-    ``None`` unless planned.
+    ``None`` unless planned. ``comfort`` is filled only for ``zero_rows``:
+    the soft comfort penalty and comfort target of the last solve;
+    ``slack_per_quarter`` stays ``None`` because the summary stores no slack.
     """
     state = boiler_planning_state(coordinator, entry_options(coordinator))
     runner = getattr(coordinator, "ems_shadow", None)
@@ -1558,6 +1629,15 @@ def _boiler_plan_report(coordinator: Any) -> dict[str, Any]:
         "first_quarter": summary.get("first_quarter") if planned else None,
         "last_quarter": summary.get("last_quarter") if planned else None,
         "planned_kwh": summary.get("planned_kwh") if planned else None,
+        "comfort": (
+            {
+                "comfort_penalty_eur_per_c": summary.get("comfort_penalty_eur_per_c"),
+                "t_comfort_c": summary.get("t_comfort_c"),
+                "slack_per_quarter": summary.get("comfort_slack"),
+            }
+            if reason == "zero_rows"
+            else None
+        ),
         "solver_status": summary.get("solver_status"),
         "boiler_dropped": summary.get("boiler_dropped") is True,
         "boiler_dropped_reason": summary.get("boiler_dropped_reason"),
@@ -5587,10 +5667,13 @@ def _fill_energy_gap_explanation(
     block: dict[str, Any],
     ref_quarters: list[tuple[datetime, float, float, list[str], bool]],
     registered_all: float,
+    prefix: str = "energy_",
 ) -> None:
     """Explain ``energy_gap_kwh`` per quarter (shadow only, no plan input).
 
     Identity: sum(listed gap) + other - overbooked + unreferenced == gap.
+    ``prefix`` selects the direction: ``energy_`` (charge) or
+    ``discharge_energy_`` (discharge).
     """
     gaps = [
         (at, ref, reg, ref - reg, codes, has)
@@ -5622,11 +5705,21 @@ def _fill_energy_gap_explanation(
     positive_total = sum(g[3] for g in gaps if g[3] > 0)
     listed_rounded = sum(row["gap_kwh"] for row in rows)
     registered_known = sum(g[2] for g in gaps)
-    block["energy_gap_quarters"] = rows
-    block["energy_gap_other_kwh"] = round(positive_total - listed_rounded, 4)
-    block["energy_overbooked_kwh"] = round(-sum(g[3] for g in gaps if g[3] < 0), 4)
-    block["energy_gap_unreferenced_kwh"] = round(
+    block[f"{prefix}gap_quarters"] = rows
+    block[f"{prefix}gap_other_kwh"] = round(positive_total - listed_rounded, 4)
+    block[f"{prefix}overbooked_kwh"] = round(-sum(g[3] for g in gaps if g[3] < 0), 4)
+    block[f"{prefix}gap_unreferenced_kwh"] = round(
         -(registered_all - registered_known), 4
+    )
+
+
+def _known_kwh(value: Any) -> bool:
+    """True for a finite, non-negative number (never a bool)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
     )
 
 
@@ -5676,6 +5769,19 @@ def _battery_flow_register_block(
         "energy_gap_unreferenced_kwh": None,
         "energy_coverage_ratio": None,
         "energy_reference_quarters_unknown": None,
+        # Energy-weighted discharge coverage (raw discharge, else counter).
+        "discharge_energy_reference_kwh": None,
+        "discharge_energy_gap_kwh": None,
+        "discharge_energy_gap_quarters": None,
+        "discharge_energy_gap_other_kwh": None,
+        "discharge_energy_overbooked_kwh": None,
+        "discharge_energy_gap_unreferenced_kwh": None,
+        "discharge_energy_coverage_ratio": None,
+        "discharge_energy_reference_quarters_unknown": None,
+        # Quarters with a known charge / discharge figure (quarters_recorded
+        # stays the any-field coverage).
+        "charge_quarters_recorded": None,
+        "discharge_quarters_recorded": None,
         "field_labels": {"loss_dc_kwh": "measured"},
         "reason": None,
         "field_reasons": {},
@@ -5699,7 +5805,15 @@ def _battery_flow_register_block(
         seen: dict[datetime, tuple[bool, bool, list[str], float, list[str]]] = {}
         # Raw battery charge reference per quarter start (UTC), same day pass.
         reference: dict[datetime, float] = {}
-        # Per local day with an entry: [grid, pv, recorded, loss recorded].
+        # Raw discharge reference, counter discharge fallback, registered
+        # discharge and the quarters with a known charge / discharge figure.
+        dis_raw: dict[datetime, float] = {}
+        dis_counter: dict[datetime, float] = {}
+        dis_registered: dict[datetime, float] = {}
+        charge_known_at: set[datetime] = set()
+        discharge_known_at: set[datetime] = set()
+        # Per local day with an entry: [grid, pv, recorded, loss recorded,
+        # battery to grid, battery to house, quarters with a known discharge].
         day_acc: dict[date, list[Any]] = {}
         day = date(local.year, 1, 1)
         while day <= local.date():
@@ -5709,23 +5823,20 @@ def _battery_flow_register_block(
             history = day_data.get("quarter_history")
             history_q = history.get("quarters") if isinstance(history, dict) else None
             for key, row in (history_q if isinstance(history_q, dict) else {}).items():
-                value = (
-                    row.get("raw_battery_charge_kwh") if isinstance(row, dict) else None
-                )
-                if (
-                    isinstance(value, (int, float))
-                    and not isinstance(value, bool)
-                    and math.isfinite(value)
-                    and value >= 0
+                for raw_name, target in (
+                    ("raw_battery_charge_kwh", reference),
+                    ("raw_battery_discharge_kwh", dis_raw),
                 ):
-                    try:
-                        hour, minute = (int(part) for part in key.split(":"))
-                        at = datetime(
-                            day.year, day.month, day.day, hour, minute, tzinfo=tz
-                        )
-                    except (AttributeError, TypeError, ValueError):
-                        continue
-                    reference[at.astimezone(UTC)] = float(value)
+                    value = row.get(raw_name) if isinstance(row, dict) else None
+                    if _known_kwh(value):
+                        try:
+                            hour, minute = (int(part) for part in key.split(":"))
+                            at = datetime(
+                                day.year, day.month, day.day, hour, minute, tzinfo=tz
+                            )
+                        except (AttributeError, TypeError, ValueError):
+                            continue
+                        target[at.astimezone(UTC)] = float(value)
             for key, entry in sorted((quarters or {}).items()):
                 if not isinstance(entry, dict):
                     continue
@@ -5738,25 +5849,36 @@ def _battery_flow_register_block(
                     continue
                 if first is None or start < first:
                     first = start
-                acc = day_acc.setdefault(day, [None, None, 0, 0])
+                acc = day_acc.setdefault(day, [None, None, 0, 0, None, None, 0])
                 known = False
+                discharge_seen = False
                 registered_q = 0.0
+                start_utc_q = start.astimezone(UTC)
                 for name in BATTERY_FLOW_REGISTER_FIELDS:
                     value = entry.get(name)
-                    if (
-                        isinstance(value, (int, float))
-                        and not isinstance(value, bool)
-                        and math.isfinite(value)
-                        and value >= 0
-                    ):
+                    if _known_kwh(value):
                         totals[name] = (totals[name] or 0.0) + float(value)
                         known = True
+                        if name in ("grid_charge_kwh", "pv_charge_kwh"):
+                            charge_known_at.add(start_utc_q)
+                        else:
+                            discharge_known_at.add(start_utc_q)
+                            dis_registered[start_utc_q] = dis_registered.get(
+                                start_utc_q, 0.0
+                            ) + float(value)
+                            discharge_seen = True
+                            dslot = 4 if name == "battery_to_grid_kwh" else 5
+                            acc[dslot] = (acc[dslot] or 0.0) + float(value)
                         if name in ("grid_charge_kwh", "pv_charge_kwh"):
                             slot = 0 if name == "grid_charge_kwh" else 1
                             registered_q += float(value)
                             acc[slot] = (acc[slot] or 0.0) + float(value)
+                counter = entry.get("counter_battery_discharge_kwh")
+                if _known_kwh(counter):
+                    dis_counter[start_utc_q] = float(counter)
                 recorded += known
                 acc[2] += known
+                acc[6] += discharge_seen
                 loss = entry.get("loss_dc_kwh")
                 loss_known = (
                     isinstance(loss, (int, float))
@@ -5798,6 +5920,12 @@ def _battery_flow_register_block(
                     "energy_overbooked_kwh",
                     "energy_gap_unreferenced_kwh",
                     "energy_coverage_ratio",
+                    "discharge_energy_gap_kwh",
+                    "discharge_energy_gap_quarters",
+                    "discharge_energy_gap_other_kwh",
+                    "discharge_energy_overbooked_kwh",
+                    "discharge_energy_gap_unreferenced_kwh",
+                    "discharge_energy_coverage_ratio",
                 ),
                 "no_quarters",
             )
@@ -5817,6 +5945,9 @@ def _battery_flow_register_block(
         unrecorded_quarters = 0
         ref_total = 0.0
         ref_known = 0
+        dis_total = 0.0
+        dis_known = 0
+        dis_quarters: list[tuple[datetime, float, float, list[str], bool]] = []
         gap_rows: list[dict[str, Any]] = []
         # Reference-known expected quarters: (at, reference, registered, codes, stored).
         ref_quarters: list[tuple[datetime, float, float, list[str], bool]] = []
@@ -5838,6 +5969,13 @@ def _battery_flow_register_block(
                 ref_quarters.append(
                     (at, reference[at], registered_q, stored, at in seen)
                 )
+            dis_ref = dis_raw.get(at, dis_counter.get(at))
+            if dis_ref is not None:
+                dis_total += dis_ref
+                dis_known += 1
+                dis_quarters.append(
+                    (at, dis_ref, dis_registered.get(at, 0.0), stored, at in seen)
+                )
             if not known or not loss_known:
                 gap_rows.append(
                     {
@@ -5850,7 +5988,15 @@ def _battery_flow_register_block(
                 )
         day_rows: list[dict[str, Any]] = []
         for day_key in sorted(day_acc):
-            grid, pv, day_recorded, day_loss = day_acc[day_key]
+            (
+                grid,
+                pv,
+                day_recorded,
+                day_loss,
+                to_grid,
+                to_house,
+                day_discharge,
+            ) = day_acc[day_key]
             day_start = datetime(
                 day_key.year, day_key.month, day_key.day, tzinfo=tz
             ).astimezone(UTC)
@@ -5866,6 +6012,18 @@ def _battery_flow_register_block(
                     "date": day_key.isoformat(),
                     "grid_charge_kwh": None if grid is None else round(grid, 4),
                     "pv_charge_kwh": None if pv is None else round(pv, 4),
+                    "discharge_kwh": (
+                        None
+                        if to_grid is None and to_house is None
+                        else round((to_grid or 0.0) + (to_house or 0.0), 4)
+                    ),
+                    "battery_to_grid_kwh": None
+                    if to_grid is None
+                    else round(to_grid, 4),
+                    "battery_to_house_kwh": (
+                        None if to_house is None else round(to_house, 4)
+                    ),
+                    "discharge_quarters_recorded": day_discharge,
                     "quarters_recorded": day_recorded,
                     "quarters_expected": day_expected,
                     "coverage_ratio": (
@@ -5910,6 +6068,32 @@ def _battery_flow_register_block(
                 block["field_reasons"][name] = (
                     "no_reference" if not ref_known else "reference_zero"
                 )
+        block["discharge_energy_reference_quarters_unknown"] = expected - dis_known
+        discharge_names = (
+            "discharge_energy_gap_kwh",
+            "discharge_energy_gap_quarters",
+            "discharge_energy_gap_other_kwh",
+            "discharge_energy_overbooked_kwh",
+            "discharge_energy_gap_unreferenced_kwh",
+            "discharge_energy_coverage_ratio",
+        )
+        if dis_known and dis_total > 0:
+            dis_all = (totals["battery_to_grid_kwh"] or 0.0) + (
+                totals["battery_to_house_kwh"] or 0.0
+            )
+            block["discharge_energy_reference_kwh"] = round(dis_total, 4)
+            block["discharge_energy_gap_kwh"] = round(dis_total - dis_all, 4)
+            _fill_energy_gap_explanation(
+                block, dis_quarters, dis_all, prefix="discharge_energy_"
+            )
+            block["discharge_energy_coverage_ratio"] = round(dis_all / dis_total, 4)
+        else:
+            for name in discharge_names:
+                block["field_reasons"][name] = (
+                    "no_reference" if not dis_known else "reference_zero"
+                )
+        block["charge_quarters_recorded"] = len(charge_known_at)
+        block["discharge_quarters_recorded"] = len(discharge_known_at)
         block["quarters_recorded"] = recorded
         block["quarters_expected"] = expected
         block["coverage_ratio"] = round(recorded / expected, 4) if expected else None
@@ -6179,6 +6363,40 @@ def _hold_value_shadow_block(coordinator: Any) -> dict[str, Any]:
             "steers_nothing": True,
         }
     return dict(shadow)
+
+
+def _hold_amounts_block(coordinator: Any) -> dict[str, Any]:
+    """The hold amounts side by side, each labelled; display only.
+
+    ``hold_value_gate_eur`` is the value the reserve gate gets at write time
+    (not necessarily from the same hold run as the others). Never raises;
+    missing inputs give ``None``.
+    """
+    out: dict[str, Any] = {
+        "hold_value_gate_eur": None,
+        "gate_source": None,
+        "display_multiday_net_eur": None,
+        "hold_value_cumulative_eur": None,
+        "hold_value_uncapped_eur": None,
+    }
+    try:
+        config = getattr(coordinator, "config", None)
+        worthy = getattr(config, "hold_value_worthy", False) is True
+        out["hold_value_gate_eur"], out["gate_source"] = _hold_gate_choice(
+            coordinator, worthy
+        )
+        uncapped, cumulative = _holding_values(coordinator)
+        out["hold_value_uncapped_eur"] = uncapped
+        out["hold_value_cumulative_eur"] = cumulative
+        display = getattr(
+            getattr(coordinator, "decision_explanation", None),
+            "display_benefit_eur",
+            None,
+        )
+        out["display_multiday_net_eur"] = display
+    except Exception:  # diagnostics never raise
+        pass
+    return out
 
 
 WRITE_BUDGET_SHADOW_KEYS: Final = (
@@ -7792,6 +8010,7 @@ async def async_get_config_entry_diagnostics(
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["payback_window"] = _payback_window_block(coordinator)
     report["hold_value_shadow"] = _hold_value_shadow_block(coordinator)
+    report["hold_amounts"] = _hold_amounts_block(coordinator)
     report["write_budget_shadow"] = _write_budget_shadow_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
     report["plan_residual_explain"] = _plan_residual_explain_block(coordinator)
