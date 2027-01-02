@@ -3,7 +3,7 @@
 ``cap_estimated_prices`` lowers an ESTIMATED quarter (index ``i >=
 supplier_steps``) to the price ``steps_per_day`` quarters earlier when that
 reference is a published quarter (``0 <= i - steps_per_day < supplier_steps``).
-Published quarters are never changed. Nothing calls this helper yet.
+Published quarters are never changed. The snapshot build calls it behind ``estimated_price_cap``.
 
 The series need not start at local midnight (the running-day plan starts
 mid-day): because it is a contiguous 15-minute grid, ``i - 96`` is the same
