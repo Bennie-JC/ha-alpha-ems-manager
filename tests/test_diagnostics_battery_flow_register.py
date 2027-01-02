@@ -237,6 +237,10 @@ def test_days_fields_are_documented_in_en_and_nl() -> None:  # AC-8
             "date",
             "loss_quarters_recorded",
             "loss_coverage_ratio",
+            "discharge_kwh",
+            "battery_to_grid_kwh",
+            "battery_to_house_kwh",
+            "discharge_quarters_recorded",
         ):
             assert f"`{name}`" in text, (doc, name)
 
@@ -429,6 +433,10 @@ def test_days_one_row_per_day_with_gap_oldest_first() -> None:  # AC-1, AC-2
         "date",
         "grid_charge_kwh",
         "pv_charge_kwh",
+        "discharge_kwh",
+        "battery_to_grid_kwh",
+        "battery_to_house_kwh",
+        "discharge_quarters_recorded",
         "quarters_recorded",
         "quarters_expected",
         "coverage_ratio",
@@ -456,6 +464,89 @@ def test_days_loss_coverage_per_day() -> None:  # AC-1
     row = _block(data)["days"][0]
     assert row["loss_quarters_recorded"] == 1
     assert row["loss_coverage_ratio"] == round(1 / row["quarters_expected"], 4)
+
+
+def test_day_discharge_sums_three_quarters_and_splits_grid_and_house() -> None:
+    data = {
+        "2027-03-12": {
+            "10:00": _entry(to_grid=0.5, to_house=1.0),
+            "10:15": _entry(to_grid=0.25, to_house=None),
+            "10:30": _entry(to_grid=None, to_house=2.0),
+            "10:45": _entry(to_grid=None, to_house=None),
+        }
+    }
+    block = _block(data)
+    row = block["days"][0]
+    assert row["discharge_kwh"] == 3.75
+    assert row["battery_to_grid_kwh"] == 0.75
+    assert row["battery_to_house_kwh"] == 3.0
+    assert (
+        row["discharge_kwh"]
+        == row["battery_to_grid_kwh"] + (row["battery_to_house_kwh"])
+    )
+    assert row["discharge_quarters_recorded"] == 3
+    total = block["battery_to_grid_kwh"] + block["battery_to_house_kwh"]
+    assert sum(r["discharge_kwh"] for r in block["days"]) == pytest.approx(total)
+
+
+def test_day_without_known_discharge_gives_none_not_zero() -> None:
+    data = {"2027-03-12": {"10:00": _entry(to_grid=None, to_house=None)}}
+    row = _block(data)["days"][0]
+    assert row["discharge_kwh"] is None
+    assert row["battery_to_grid_kwh"] is None
+    assert row["battery_to_house_kwh"] is None
+    assert row["discharge_quarters_recorded"] == 0
+    assert row["grid_charge_kwh"] == 1.0
+
+
+def test_day_discharge_only_grid_side_known() -> None:
+    data = {"2027-03-12": {"10:00": _entry(to_grid=0.5, to_house=None)}}
+    row = _block(data)["days"][0]
+    assert row["discharge_kwh"] == 0.5 and row["battery_to_house_kwh"] is None
+
+
+def test_discharge_splits_at_local_midnight_in_january() -> None:
+    now = datetime(2027, 1, 16, 12, 7, tzinfo=TZ)
+    data = {
+        "2027-01-14": {"23:45": _entry(to_grid=1.0, to_house=1.0)},
+        "2027-01-15": {"00:00": _entry(to_grid=2.0, to_house=3.0)},
+    }
+    days = _days(_block(data, now=now))
+    assert days["2027-01-14"]["discharge_kwh"] == 2.0
+    assert days["2027-01-15"]["discharge_kwh"] == 5.0
+
+
+def test_discharge_on_the_dst_spring_day_stays_on_local_days() -> None:
+    now = datetime(2027, 3, 29, 12, 7, tzinfo=TZ)
+    data = {
+        "2027-03-27": {"23:45": _entry(to_grid=1.0, to_house=0.0)},
+        "2027-03-28": {
+            "00:00": _entry(to_grid=0.5, to_house=0.5),
+            "01:45": _entry(to_grid=0.25, to_house=0.25),
+            "03:00": _entry(to_grid=0.125, to_house=0.125),
+            "23:45": _entry(to_grid=2.0, to_house=0.0),
+        },
+        "2027-03-29": {"00:00": _entry(to_grid=4.0, to_house=0.0)},
+    }
+    block = _block(data, now=now)
+    days = _days(block)
+    assert days["2027-03-27"]["discharge_kwh"] == 1.0
+    assert days["2027-03-28"]["discharge_kwh"] == 3.75
+    assert days["2027-03-28"]["discharge_quarters_recorded"] == 4
+    assert days["2027-03-28"]["quarters_expected"] == 92
+    assert days["2027-03-29"]["discharge_kwh"] == 4.0
+
+
+def test_truncated_days_keep_only_newest_discharge_rows() -> None:
+    data = {}
+    for i in range(40):
+        day = datetime(2027, 1, 1) + timedelta(days=i)
+        data[day.date().isoformat()] = {"10:00": _entry(to_grid=1.0, to_house=1.0)}
+    block = _block(data)
+    assert block["days_truncated"] is True
+    assert len(block["days"]) == 31
+    assert all(r["discharge_kwh"] == 2.0 for r in block["days"])
+    assert block["days"][0]["date"] == "2027-01-10"
 
 
 def test_days_truncated_to_latest_31() -> None:  # AC-3
