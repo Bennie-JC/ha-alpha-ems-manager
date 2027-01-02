@@ -6831,6 +6831,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except Exception:
                 _LOGGER.exception("Hold-leak evidence could not be flushed to disk")
         try:
+            # Last counter sample from the current state (read only), so a
+            # restart quarter is bracketed; marks the runtime store dirty.
+            self._sample_battery_counters(dt_util.now())
+        except Exception:
+            _LOGGER.debug("Counter samples could not be taken", exc_info=True)
+        try:
             await self.runtime_store.async_flush()
         except Exception:
             _LOGGER.exception("Runtime store could not be flushed to disk")
